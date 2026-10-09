@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import {
   collection,
   query,
@@ -132,6 +132,13 @@ function InspectionForm({
     isBulk: boolean;
     itemId?: string;
   }>({ isOpen: false, isBulk: false });
+
+  const [showBatchConfigModal, setShowBatchConfigModal] = useState(false);
+  const [batchPeriodicity, setBatchPeriodicity] = useState<string>("10000");
+  const [batchUnit, setBatchUnit] = useState<string>("km");
+  const [batchLastMaintenanceKM, setBatchLastMaintenanceKM] = useState<string>("");
+  const [batchLastMaintenanceDate, setBatchLastMaintenanceDate] = useState<string>("");
+  const [isBatchSaving, setIsBatchSaving] = useState(false);
 
   useEffect(() => {
     // Fetch vehicle details with real-time listener
@@ -1446,6 +1453,107 @@ function InspectionForm({
     }
   };
 
+  // Opções de periodicidades já cadastradas nos itens deste veículo
+  const existingPeriodicities = useMemo(() => {
+    const map = new Map<string, { value: number; unit: string; label: string }>();
+    items.forEach((item) => {
+      const u = item.unit || "km";
+      const key = `${item.periodicityKM}_${u}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          value: item.periodicityKM,
+          unit: u,
+          label: `${formatKM(item.periodicityKM)} ${u}`,
+        });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => a.value - b.value);
+  }, [items]);
+
+  const handleApplyBatchConfig = async () => {
+    if (selectedItems.size === 0) {
+      alert("Selecione ao menos um item da tabela para alterar a periodicidade.");
+      return;
+    }
+
+    const parsedPeriodicity = parseKM(String(batchPeriodicity));
+    if (isNaN(parsedPeriodicity) || parsedPeriodicity <= 0) {
+      alert("Informe uma periodicidade válida maior que zero.");
+      return;
+    }
+
+    setIsBatchSaving(true);
+    try {
+      const batch = writeBatch(db);
+      const isTimeBased = isTimeBasedUnit(batchUnit);
+      const newRecordsState = { ...records };
+      const newItemsState = items.map((i) => ({ ...i }));
+
+      for (const itemId of selectedItems) {
+        const itemRef = doc(db, `inspections/${resolvedVehicleId}/items`, itemId);
+        const itemIndex = newItemsState.findIndex((i) => i.id === itemId);
+        if (itemIndex !== -1) {
+          newItemsState[itemIndex].periodicityKM = parsedPeriodicity;
+          newItemsState[itemIndex].unit = batchUnit;
+        }
+
+        batch.update(itemRef, {
+          periodicityKM: parsedPeriodicity,
+          unit: batchUnit,
+        });
+
+        const rec = records[itemId];
+        if (rec) {
+          const recRef = doc(db, `inspections/${resolvedVehicleId}/records`, rec.id);
+          let recUpdates: any = { updatedAt: serverTimestamp() };
+
+          if (isTimeBased) {
+            const dateToUse = batchLastMaintenanceDate || rec.lastMaintenanceDate || new Date().toISOString().split("T")[0];
+            const nextDate = calculateNextDate(dateToUse, batchUnit, parsedPeriodicity);
+            recUpdates.lastMaintenanceDate = dateToUse;
+            recUpdates.nextMaintenanceDate = nextDate;
+
+            newRecordsState[itemId] = {
+              ...rec,
+              lastMaintenanceDate: dateToUse,
+              nextMaintenanceDate: nextDate,
+            };
+          } else {
+            const kmToUse = batchLastMaintenanceKM !== ""
+              ? parseKM(batchLastMaintenanceKM)
+              : (rec.lastMaintenanceKM || 0);
+            const nextKM = kmToUse + parsedPeriodicity;
+            recUpdates.lastMaintenanceKM = kmToUse;
+            recUpdates.nextMaintenanceKM = nextKM;
+
+            newRecordsState[itemId] = {
+              ...rec,
+              lastMaintenanceKM: kmToUse,
+              nextMaintenanceKM: nextKM,
+            };
+          }
+
+          batch.update(recRef, recUpdates);
+        }
+      }
+
+      await batch.commit();
+      setItems(newItemsState);
+      setRecords(newRecordsState);
+      setShowBatchConfigModal(false);
+      setBatchLastMaintenanceKM("");
+      setBatchLastMaintenanceDate("");
+    } catch (error) {
+      handleFirestoreError(
+        error,
+        OperationType.UPDATE,
+        `inspections/${resolvedVehicleId}/items`,
+      );
+    } finally {
+      setIsBatchSaving(false);
+    }
+  };
+
   const startEditing = (item: InspectionItem) => {
     setEditingItemId(item.id);
     setEditItemData({
@@ -2010,6 +2118,272 @@ function InspectionForm({
             </div>
           </div>
       )}
+
+        {/* Custom Confirm Delete Modal */}
+        {confirmDelete.isOpen && (
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+            data-html2canvas-ignore="true"
+          >
+            <div className="bg-surface-container-lowest rounded-2xl shadow-xl border border-outline-variant p-6 max-w-sm w-full animate-in zoom-in-95 fade-in duration-200">
+              <div className="flex items-center gap-3 text-error mb-4">
+                <span className="material-symbols-outlined text-[32px]">
+                  warning
+                </span>
+                <h4 className="text-xl font-bold">Confirmar Exclusão</h4>
+              </div>
+              <p className="text-on-surface-variant mb-6">
+                {confirmDelete.isBulk
+                  ? `Tem certeza que deseja excluir os ${selectedItems.size} itens selecionados? Esta ação não pode ser desfeita.`
+                  : "Tem certeza que deseja excluir este item de inspeção? Esta ação não pode ser desfeita."}
+              </p>
+              <div className="flex justify-end gap-3">
+                <button
+                  onClick={() =>
+                    setConfirmDelete({ ...confirmDelete, isOpen: false })
+                  }
+                  className="px-4 py-2 text-on-surface-variant font-bold hover:bg-surface-container rounded-lg transition-all"
+                >
+                  Cancelar
+                </button>
+                <button
+                  onClick={executeDelete}
+                  className="px-4 py-2 bg-error text-onError rounded-lg font-bold shadow-sm hover:opacity-90 transition-all"
+                >
+                  Excluir
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal de Configurações em Massa de Itens (Periodicidade) */}
+        {showBatchConfigModal && (
+          <div
+            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+            data-html2canvas-ignore="true"
+          >
+            <div className="bg-surface-container-lowest dark:bg-surface-container-low rounded-2xl shadow-2xl border border-outline-variant dark:border-outline/60 p-6 max-w-lg w-full max-h-[90vh] overflow-y-auto animate-in zoom-in-95 duration-200">
+              <div className="flex justify-between items-center pb-3 border-b border-outline-variant/40 mb-4">
+                <div className="flex items-center gap-2 text-primary">
+                  <span className="material-symbols-outlined text-[24px]">tune</span>
+                  <h4 className="text-lg font-bold text-on-surface">Configurações de Itens em Massa</h4>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowBatchConfigModal(false)}
+                  className="p-1 text-on-surface-variant hover:text-on-surface rounded-lg hover:bg-surface-container transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[20px]">close</span>
+                </button>
+              </div>
+
+              {/* Status da Seleção */}
+              <div className="mb-4 bg-surface-container/50 dark:bg-surface-variant/30 rounded-xl p-3 border border-outline-variant/30">
+                <div className="flex justify-between items-center mb-1.5">
+                  <span className="text-xs font-bold text-on-surface flex items-center gap-1.5">
+                    <span className="material-symbols-outlined text-[16px] text-primary">checklist</span>
+                    {selectedItems.size > 0 ? (
+                      <span>
+                        <strong className="text-primary">{selectedItems.size}</strong> {selectedItems.size === 1 ? "item selecionado" : "itens selecionados"}
+                      </span>
+                    ) : (
+                      <span className="text-error font-semibold">Nenhum item selecionado</span>
+                    )}
+                  </span>
+                  <div className="flex gap-2">
+                    {selectedItems.size !== items.length && items.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedItems(new Set(items.map((i) => i.id)))}
+                        className="text-[11px] text-primary hover:underline font-semibold"
+                      >
+                        Selecionar todos ({items.length})
+                      </button>
+                    )}
+                    {selectedItems.size > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedItems(new Set())}
+                        className="text-[11px] text-on-surface-variant hover:text-error font-semibold"
+                      >
+                        Limpar seleção
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {selectedItems.size > 0 ? (
+                  <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto mt-2 pr-1">
+                    {Array.from(selectedItems).map((id) => {
+                      const itm = items.find((i) => i.id === id);
+                      if (!itm) return null;
+                      return (
+                        <span
+                          key={id}
+                          className="text-[11px] bg-surface-container-high dark:bg-surface-variant/60 text-on-surface px-2 py-0.5 rounded-md flex items-center gap-1 border border-outline-variant/40"
+                        >
+                          <span className="truncate max-w-[150px]">{itm.name}</span>
+                          <span className="text-[10px] opacity-70 font-mono">({formatKM(itm.periodicityKM)} {itm.unit || "km"})</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-xs text-on-surface-variant mt-1">
+                    Marque as caixas de seleção da primeira coluna na tabela para aplicar a periodicidade aos itens desejados, ou clique em &ldquo;Selecionar todos&rdquo;.
+                  </p>
+                )}
+              </div>
+
+              {/* Opções Já Existentes */}
+              {existingPeriodicities.length > 0 && (
+                <div className="mb-4">
+                  <label className="text-xs font-semibold text-on-surface-variant uppercase tracking-wider block mb-2">
+                    Opções já cadastradas no veículo:
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {existingPeriodicities.map((opt) => (
+                      <button
+                        key={`${opt.value}_${opt.unit}`}
+                        type="button"
+                        onClick={() => {
+                          setBatchPeriodicity(String(opt.value));
+                          setBatchUnit(opt.unit);
+                        }}
+                        className={`text-xs px-2.5 py-1 rounded-lg border font-mono transition-all flex items-center gap-1.5 ${
+                          String(batchPeriodicity) === String(opt.value) && batchUnit === opt.unit
+                            ? "bg-primary/10 border-primary text-primary font-bold shadow-sm"
+                            : "bg-surface-container-low dark:bg-surface-variant/30 border-outline-variant hover:border-primary/50 text-on-surface"
+                        }`}
+                      >
+                        <span className="material-symbols-outlined text-[14px]">history</span>
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Formulário de Configuração */}
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-on-surface-variant mb-1">
+                      Periodicidade <span className="text-error">*</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={batchPeriodicity ? formatKM(parseKM(batchPeriodicity)) : ""}
+                      onChange={(e) => {
+                        const parsed = parseKM(e.target.value);
+                        setBatchPeriodicity(parsed > 0 ? String(parsed) : "");
+                      }}
+                      placeholder="Ex: 10.000 ou 30"
+                      className="w-full bg-surface-container-lowest dark:bg-surface-variant/30 border border-outline-variant dark:border-outline/50 rounded-lg px-3 py-2 text-sm font-mono text-on-surface focus:ring-2 focus:ring-primary outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-on-surface-variant mb-1">
+                      Unidade de Medida <span className="text-error">*</span>
+                    </label>
+                    <select
+                      value={batchUnit}
+                      onChange={(e) => setBatchUnit(e.target.value)}
+                      className="w-full bg-surface-container-lowest dark:bg-surface-variant/30 border border-outline-variant dark:border-outline/50 rounded-lg px-3 py-2 text-sm text-on-surface focus:ring-2 focus:ring-primary outline-none"
+                    >
+                      <option value="km">km (Quilômetros)</option>
+                      <option value="dias">dias</option>
+                      <option value="diário">diário</option>
+                      <option value="meses">meses</option>
+                      <option value="mensal">mensal</option>
+                      <option value="anos">anos</option>
+                      <option value="anual">anual</option>
+                      <option value="horas">horas</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Campo adaptado de Última Manutenção */}
+                <div className="pt-2 border-t border-outline-variant/30">
+                  <div className="flex flex-col gap-1 mb-2">
+                    <label className="text-xs font-bold text-on-surface-variant flex items-center justify-between">
+                      <span>
+                        {isTimeBasedUnit(batchUnit)
+                          ? "Data da Última Manutenção (Opcional)"
+                          : batchUnit === "horas"
+                            ? "Última Manut. em Horas (Opcional)"
+                            : "Última Manut. em KM (Opcional)"}
+                      </span>
+                      <span className="text-[10px] font-normal text-on-surface-variant/80">
+                        Replica para os itens selecionados
+                      </span>
+                    </label>
+                    <p className="text-[11px] text-on-surface-variant/80">
+                      Adapta o campo da coluna &ldquo;Última Manut. (KM)&rdquo; conforme a unidade escolhida.
+                    </p>
+                  </div>
+
+                  {isTimeBasedUnit(batchUnit) ? (
+                    <input
+                      type="date"
+                      value={batchLastMaintenanceDate}
+                      onChange={(e) => setBatchLastMaintenanceDate(e.target.value)}
+                      className="w-full bg-surface-container-lowest dark:bg-surface-variant/30 border border-outline-variant dark:border-outline/50 rounded-lg px-3 py-2 text-sm text-on-surface focus:ring-2 focus:ring-primary outline-none"
+                    />
+                  ) : (
+                    <input
+                      type="text"
+                      value={batchLastMaintenanceKM ? formatKM(parseKM(batchLastMaintenanceKM)) : ""}
+                      onChange={(e) => {
+                        const parsed = parseKM(e.target.value);
+                        setBatchLastMaintenanceKM(parsed > 0 ? String(parsed) : "");
+                      }}
+                      placeholder={batchUnit === "horas" ? "Ex: 250 horas" : "Ex: 50.000 km"}
+                      className="w-full bg-surface-container-lowest dark:bg-surface-variant/30 border border-outline-variant dark:border-outline/50 rounded-lg px-3 py-2 text-sm font-mono text-on-surface focus:ring-2 focus:ring-primary outline-none"
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Rodapé com botões de ação */}
+              <div className="flex justify-end gap-3 mt-6 pt-3 border-t border-outline-variant/40">
+                <button
+                  type="button"
+                  onClick={() => setShowBatchConfigModal(false)}
+                  disabled={isBatchSaving}
+                  className="px-4 py-2 text-on-surface-variant font-bold hover:bg-surface-container rounded-lg transition-all text-sm"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyBatchConfig}
+                  disabled={isBatchSaving || selectedItems.size === 0 || !batchPeriodicity}
+                  className={`px-5 py-2 bg-primary text-on-primary rounded-lg font-bold shadow-sm transition-all text-sm flex items-center gap-2 ${
+                    isBatchSaving || selectedItems.size === 0 || !batchPeriodicity
+                      ? "opacity-50 cursor-not-allowed"
+                      : "hover:opacity-90"
+                  }`}
+                >
+                  {isBatchSaving ? (
+                    <>
+                      <span className="material-symbols-outlined text-[18px] animate-spin">progress_activity</span>
+                      Salvando...
+                    </>
+                  ) : (
+                    <>
+                      <span className="material-symbols-outlined text-[18px]">check</span>
+                      Aplicar aos Selecionados ({selectedItems.size})
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
       <div className="flex flex-col md:flex-row justify-between md:items-center bg-surface-container-low dark:bg-surface-variant/20 p-6 rounded-2xl border border-outline-variant dark:border-outline/50 gap-6 dark:glass-panel">
         <div className="flex items-center gap-5">
           <button
@@ -2124,6 +2498,19 @@ function InspectionForm({
           <span className="text-[12px] font-bold bg-surface-container-high dark:bg-surface-variant/50 px-2 py-0.5 rounded-full text-on-surface-variant flex items-center justify-center min-w-[24px]">
             {filteredItems.length}
           </span>
+          <button
+            type="button"
+            onClick={() => setShowBatchConfigModal(true)}
+            className="p-1.5 text-on-surface-variant hover:text-primary hover:bg-surface-container-high dark:hover:bg-surface-variant/50 rounded-lg transition-all flex items-center justify-center border border-transparent hover:border-outline-variant/40"
+            title="Configurações (Edição de periodicidade em massa)"
+          >
+            <span className="material-symbols-outlined text-[20px]">settings</span>
+            {selectedItems.size > 0 && (
+              <span className="ml-1 text-[11px] font-bold bg-primary text-on-primary px-1.5 py-0.2 rounded-full leading-none">
+                {selectedItems.size}
+              </span>
+            )}
+          </button>
         </h3>
         <div
           className="flex flex-wrap items-center gap-2 w-full md:w-auto"
@@ -2155,15 +2542,27 @@ function InspectionForm({
             {isExporting ? "Processando..." : "Exportar PDF"}
           </button>
           {selectedItems.size > 0 && isAdmin && (
-            <button
-              onClick={handleBulkDelete}
-              className="flex-1 md:flex-none justify-center flex items-center gap-2 px-4 py-2 bg-error dark:bg-error-container text-onError dark:text-error rounded-lg font-bold shadow-sm hover:opacity-90 transition-all text-sm border dark:border-error/30"
-            >
-              <span className="material-symbols-outlined text-[18px]">
-                delete
-              </span>
-              Excluir ({selectedItems.size})
-            </button>
+            <>
+              <button
+                onClick={() => setShowBatchConfigModal(true)}
+                className="flex-1 md:flex-none justify-center flex items-center gap-2 px-4 py-2 bg-surface-container-high dark:bg-surface-variant text-on-surface hover:text-primary rounded-lg font-bold shadow-sm transition-all text-sm border border-outline-variant dark:border-outline/50"
+                title="Configurações em massa para os itens selecionados"
+              >
+                <span className="material-symbols-outlined text-[18px]">
+                  tune
+                </span>
+                Configurar ({selectedItems.size})
+              </button>
+              <button
+                onClick={handleBulkDelete}
+                className="flex-1 md:flex-none justify-center flex items-center gap-2 px-4 py-2 bg-error dark:bg-error-container text-onError dark:text-error rounded-lg font-bold shadow-sm hover:opacity-90 transition-all text-sm border dark:border-error/30"
+              >
+                <span className="material-symbols-outlined text-[18px]">
+                  delete
+                </span>
+                Excluir ({selectedItems.size})
+              </button>
+            </>
           )}
           {isAdmin && (
             <>
@@ -2391,44 +2790,6 @@ function InspectionForm({
       )}
 
       <div className="bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-sm overflow-hidden dark:glass-panel dark:border-outline">
-        {/* Custom Confirm Delete Modal */}
-        {confirmDelete.isOpen && (
-          <div
-            className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
-            data-html2canvas-ignore="true"
-          >
-            <div className="bg-surface-container-lowest rounded-2xl shadow-xl border border-outline-variant p-6 max-w-sm w-full animate-in zoom-in-95 fade-in duration-200">
-              <div className="flex items-center gap-3 text-error mb-4">
-                <span className="material-symbols-outlined text-[32px]">
-                  warning
-                </span>
-                <h4 className="text-xl font-bold">Confirmar Exclusão</h4>
-              </div>
-              <p className="text-on-surface-variant mb-6">
-                {confirmDelete.isBulk
-                  ? `Tem certeza que deseja excluir os ${selectedItems.size} itens selecionados? Esta ação não pode ser desfeita.`
-                  : "Tem certeza que deseja excluir este item de inspeção? Esta ação não pode ser desfeita."}
-              </p>
-              <div className="flex justify-end gap-3">
-                <button
-                  onClick={() =>
-                    setConfirmDelete({ ...confirmDelete, isOpen: false })
-                  }
-                  className="px-4 py-2 text-on-surface-variant font-bold hover:bg-surface-container rounded-lg transition-all"
-                >
-                  Cancelar
-                </button>
-                <button
-                  onClick={executeDelete}
-                  className="px-4 py-2 bg-error text-onError rounded-lg font-bold shadow-sm hover:opacity-90 transition-all"
-                >
-                  Excluir
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* List Toolbar / Filter */}
         <div
           className="p-4 border-b border-outline-variant dark:border-outline/50 flex flex-col md:flex-row items-center justify-between gap-4 bg-surface-container-low/30 dark:bg-surface-variant/30"
@@ -2759,7 +3120,9 @@ function InspectionForm({
                           <div className="text-[10px] font-bold text-on-surface-variant uppercase tracking-tighter opacity-70 mb-0.5">
                             {isTimeBasedUnit(item.unit)
                               ? "Data Informada"
-                              : "KM Informado"}
+                              : item.unit?.toLowerCase() === "horas"
+                                ? "Horas Informadas"
+                                : "KM Informado"}
                           </div>
                           {isTimeBasedUnit(item.unit) ? (
                             <input
@@ -2786,7 +3149,7 @@ function InspectionForm({
                               }}
                               disabled={!isAdmin}
                               className={`w-24 bg-white dark:bg-surface-variant/30 border border-outline-variant dark:border-outline/50 rounded px-2 py-1 text-sm font-mono focus:ring-1 focus:ring-primary outline-none text-on-surface ${!isAdmin ? 'opacity-70 cursor-not-allowed' : ''}`}
-                              placeholder="KM"
+                              placeholder={item.unit?.toLowerCase() === "horas" ? "Horas" : "KM"}
                             />
                           )}
                         </div>
