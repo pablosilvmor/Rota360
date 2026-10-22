@@ -8,7 +8,7 @@ import { ConfirmModal } from "./ConfirmModal";
 import { KmSyncService } from "./KmSyncService";
 import { InvoiceSyncService } from "./InvoiceSyncService";
 import { HelpModal } from "./HelpModal";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence } from "framer-motion";
 import { 
   collection, 
   onSnapshot, 

@@ -15,25 +15,21 @@ export default defineConfig(({mode}) => {
       'process.env.GOOGLE_MAPS_PLATFORM_KEY': JSON.stringify(env.GOOGLE_MAPS_PLATFORM_KEY || ''),
     },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    optimizeDeps: {
+      include: ['react', 'react-dom', 'framer-motion', 'react-router', 'firebase/app', 'firebase/auth', 'firebase/firestore'],
+    },
     build: {
       reportCompressedSize: false,
-      rollupOptions: {
-        output: {
-          manualChunks: {
-            'vendor': ['react', 'react-dom', 'framer-motion', 'firebase/app', 'firebase/firestore', 'firebase/auth'],
-            'icons': ['lucide-react'],
-          },
-        },
-      },
-      chunkSizeWarningLimit: 1000,
+      chunkSizeWarningLimit: 1500,
     },
     server: {
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
-      // Do not modifyâfile watching is disabled to prevent flickering during agent edits.
+      // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: false,
     },
   };
