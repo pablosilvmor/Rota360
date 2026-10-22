@@ -27,6 +27,7 @@ export interface Invoice {
   key?: string;
   importId?: string;
   importDate?: string;
+  notes?: string;
 }
 
 const extractXmlTag = (xml: string, tag: string) => {
@@ -620,7 +621,7 @@ export function Invoices() {
 
   const openPreviewModal = (invoice: Invoice) => {
     setPreviewInvoice(invoice);
-    setInvoiceNotes("");
+    setInvoiceNotes(invoice.notes || "");
     setZoom(window.innerWidth < 1024 ? 0.45 : 1);
     setOriginalHadNoPlate(!invoice.linkedVehicle);
   };
@@ -981,15 +982,32 @@ export function Invoices() {
 
   const handleCloseModal = async () => {
     if (previewInvoice) {
-      const originalInvoice = currentDataSource.find(inv => inv.id === previewInvoice.id);
-      if (originalInvoice && originalInvoice.linkedVehicle !== previewInvoice.linkedVehicle) {
+      const invoiceId = previewInvoice.id;
+      const linkedVehicle = previewInvoice.linkedVehicle;
+      const notes = invoiceNotes;
+      const originalInvoice = currentDataSource.find(inv => inv.id === invoiceId);
+      const vehicleChanged = originalInvoice ? originalInvoice.linkedVehicle !== linkedVehicle : Boolean(linkedVehicle);
+      const notesChanged = originalInvoice ? (originalInvoice.notes || '') !== notes : Boolean(notes);
+
+      if (vehicleChanged || notesChanged) {
         try {
           const batch = writeBatch(db);
-          const invoiceRef = doc(db, activeTab === 'draft' ? 'invoice_drafts' : 'invoices', previewInvoice.id);
-          batch.update(invoiceRef, { linkedVehicle: previewInvoice.linkedVehicle || null });
+          const invoiceRef = doc(db, activeTab === 'draft' ? 'invoice_drafts' : 'invoices', invoiceId);
+          const updateData: any = {};
+          if (vehicleChanged) {
+            updateData.linkedVehicle = linkedVehicle || null;
+          }
+          if (notesChanged) {
+            updateData.notes = notes || null;
+          }
+          batch.update(invoiceRef, updateData);
           await batch.commit();
+          if (originalInvoice) {
+            if (notesChanged) originalInvoice.notes = notes;
+            if (vehicleChanged) originalInvoice.linkedVehicle = linkedVehicle;
+          }
         } catch (error) {
-          console.error("Error saving linkedVehicle on close:", error);
+          console.error("Error saving invoice on close:", error);
         }
       }
     }
@@ -1003,13 +1021,27 @@ export function Invoices() {
     try {
       const blob = await executePDFExport(previewInvoice, invoiceNotes);
       
-      // Update linkedVehicle in Firestore if it changed
+      // Update linkedVehicle and notes in Firestore if changed
       const originalInvoice = currentDataSource.find(inv => inv.id === previewInvoice.id);
-      if (originalInvoice && originalInvoice.linkedVehicle !== previewInvoice.linkedVehicle) {
-        const batch = writeBatch(db);
-        const invoiceRef = doc(db, activeTab === 'draft' ? 'invoice_drafts' : 'invoices', previewInvoice.id);
-        batch.update(invoiceRef, { linkedVehicle: previewInvoice.linkedVehicle || null });
-        await batch.commit();
+      const vehicleChanged = originalInvoice ? originalInvoice.linkedVehicle !== previewInvoice.linkedVehicle : Boolean(previewInvoice.linkedVehicle);
+      const notesChanged = originalInvoice ? (originalInvoice.notes || '') !== invoiceNotes : Boolean(invoiceNotes);
+
+      if (vehicleChanged || notesChanged) {
+        try {
+          const batch = writeBatch(db);
+          const invoiceRef = doc(db, activeTab === 'draft' ? 'invoice_drafts' : 'invoices', previewInvoice.id);
+          const updateData: any = {};
+          if (vehicleChanged) updateData.linkedVehicle = previewInvoice.linkedVehicle || null;
+          if (notesChanged) updateData.notes = invoiceNotes || null;
+          batch.update(invoiceRef, updateData);
+          await batch.commit();
+          if (originalInvoice) {
+            if (notesChanged) originalInvoice.notes = invoiceNotes;
+            if (vehicleChanged) originalInvoice.linkedVehicle = previewInvoice.linkedVehicle;
+          }
+        } catch (error) {
+          console.error("Error saving invoice on export:", error);
+        }
       }
 
       const url = URL.createObjectURL(blob);
@@ -1040,7 +1072,7 @@ export function Invoices() {
        for (const id of selectedInvoices) {
           const invoice = dataPool.find(i => i.id === id);
           if (invoice) {
-             const blob = await executePDFExport(invoice);
+             const blob = await executePDFExport(invoice, invoice.notes);
              zip.file(getExportFilename(invoice), blob);
           }
        }
