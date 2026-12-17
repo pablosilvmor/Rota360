@@ -15,7 +15,7 @@ export default defineConfig(({mode}) => {
       'process.env.GOOGLE_MAPS_PLATFORM_KEY': JSON.stringify(env.GOOGLE_MAPS_PLATFORM_KEY || ''),
     },
     resolve: {
-      dedupe: ['react', 'react-dom'],
+      dedupe: ['react', 'react-dom', 'react-router'],
       alias: {
         '@': path.resolve(__dirname, '.'),
       },

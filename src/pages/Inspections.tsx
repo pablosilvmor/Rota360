@@ -18,7 +18,7 @@ import {
 } from "firebase/firestore";
 import { db, handleFirestoreError, OperationType } from "../lib/firebase";
 import { auditDelete } from "../lib/audit";
-import { useParams, useNavigate, Link } from "react-router";
+import { useParams, useNavigate, Link, useSearchParams } from "react-router";
 import { motion, AnimatePresence } from "framer-motion";
 import { SearchableSelect } from "../components/SearchableSelect";
 import { useLocalStorageState } from "../hooks/useLocalStorageState";
@@ -29,6 +29,7 @@ import * as htmlToImage from "html-to-image";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { createSignature, getQRCodeDataUrl, generateVerificationUrl } from '../utils/pdfSignature';
+import { getDocumentationStatusInfo } from '../lib/documentationStatus';
 
 import {
   InspectionItem,
@@ -535,6 +536,94 @@ function InspectionForm({
     const validDate = isNaN(d.getTime()) ? new Date() : d;
     setPickerDate(validDate);
     setManualDateInput(validDate.toLocaleDateString('pt-BR'));
+  };
+
+  const handleExportSelectedItemsPDF = async () => {
+    if (selectedItems.size === 0 || !vehicle) return;
+    setIsExporting(true);
+    try {
+      const pdf = new jsPDF("p", "mm", "a4");
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const chosenItems = items.filter((it) => selectedItems.has(it.id));
+
+      pdf.setFillColor(15, 23, 42);
+      pdf.rect(0, 0, pageWidth, 30, "F");
+      pdf.setTextColor(255, 255, 255);
+      pdf.setFont("helvetica", "bold");
+      pdf.setFontSize(14);
+      pdf.text(`INSPEÇÃO SELECIONADA — ${vehicle.plate || ""}`, 14, 13);
+      pdf.setFont("helvetica", "normal");
+      pdf.setFontSize(9);
+      pdf.text(
+        `${vehicle.brand || ""} ${vehicle.model || ""} · KM Atual: ${formatKM(currentKM)} · ${chosenItems.length} item(ns) selecionado(s) · ${new Date().toLocaleDateString("pt-BR")}`,
+        14,
+        22
+      );
+
+      const rows = chosenItems.map((it) => {
+        const rec = records[it.id];
+        const { descRemaining, isOutdated } = rec
+          ? calculateProgress(it, rec, currentKM)
+          : { descRemaining: "-", isOutdated: false };
+        return [
+          it.name,
+          `${it.periodicityKM || 0} ${it.unit || "km"}`,
+          rec?.conformity || "-",
+          rec?.lastMaintenanceKM ? `${formatKM(rec.lastMaintenanceKM)} km` : (rec?.lastMaintenanceDate || "-"),
+          rec?.nextMaintenanceKM ? `${formatKM(rec.nextMaintenanceKM)} km` : (rec?.nextMaintenanceDate || "-"),
+          isOutdated ? `VENCIDO (${descRemaining})` : descRemaining,
+        ];
+      });
+
+      autoTable(pdf, {
+        startY: 36,
+        head: [["Item", "Periodicidade", "Conf.", "Última", "Próxima", "Situação"]],
+        body: rows,
+        theme: "grid",
+        styles: { fontSize: 8, cellPadding: 2.5 },
+        headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: "bold" },
+      });
+
+      let sigY = ((pdf as any).lastAutoTable?.finalY || 100) + 10;
+      const signatureId = await createSignature({
+        documentType: "Inspeção Parcial Selecionada",
+        documentTitle: `${vehicle.plate} (${chosenItems.length} itens selecionados)`,
+      });
+
+      if (signatureId) {
+        if (sigY > 245) {
+          pdf.addPage();
+          sigY = 20;
+        }
+        const verifyUrl = generateVerificationUrl(signatureId);
+        const qrCodeDataUrl = await getQRCodeDataUrl(verifyUrl);
+        pdf.setFillColor(248, 250, 252);
+        pdf.roundedRect(14, sigY, pageWidth - 28, 36, 3, 3, "F");
+        pdf.setDrawColor(226, 232, 240);
+        pdf.roundedRect(14, sigY, pageWidth - 28, 36, 3, 3, "S");
+        if (qrCodeDataUrl) pdf.addImage(qrCodeDataUrl, "JPEG", 18, sigY + 3, 30, 30);
+        pdf.setFontSize(9.5);
+        pdf.setTextColor(30, 41, 59);
+        pdf.setFont("helvetica", "bold");
+        pdf.text("DOCUMENTO ASSINADO DIGITALMENTE", 54, sigY + 9);
+        const signer = userData?.signatureInfo?.fullName || userData?.name || "USUÁRIO DO SISTEMA";
+        pdf.setFontSize(10);
+        pdf.setTextColor(0, 0, 0);
+        pdf.text(`por ${signer.toUpperCase()}`, 54, sigY + 15);
+        pdf.setFontSize(7.5);
+        pdf.setFont("helvetica", "normal");
+        pdf.setTextColor(37, 99, 235);
+        pdf.text(verifyUrl, 54, sigY + 22);
+        pdf.setTextColor(100, 116, 139);
+        pdf.text(`Código: ${signatureId}`, 54, sigY + 29);
+      }
+
+      pdf.save(`${vehicle.plate || "VEICULO"}_ITENS_SELECIONADOS_${Date.now()}.pdf`);
+    } catch (err) {
+      console.error("Erro ao exportar itens selecionados:", err);
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   const handleManualDateChange = (val: string) => {
@@ -2544,6 +2633,17 @@ function InspectionForm({
           {selectedItems.size > 0 && isAdmin && (
             <>
               <button
+                onClick={handleExportSelectedItemsPDF}
+                disabled={isExporting}
+                className="flex-1 md:flex-none justify-center flex items-center gap-2 px-4 py-2 bg-primary text-on-primary rounded-lg font-bold shadow-sm hover:opacity-90 transition-all text-sm disabled:opacity-50"
+                title="Exportar somente os itens marcados em um PDF"
+              >
+                <span className="material-symbols-outlined text-[18px]">
+                  picture_as_pdf
+                </span>
+                PDF Selecionados ({selectedItems.size})
+              </button>
+              <button
                 onClick={() => setShowBatchConfigModal(true)}
                 className="flex-1 md:flex-none justify-center flex items-center gap-2 px-4 py-2 bg-surface-container-high dark:bg-surface-variant text-on-surface hover:text-primary rounded-lg font-bold shadow-sm transition-all text-sm border border-outline-variant dark:border-outline/50"
                 title="Configurações em massa para os itens selecionados"
@@ -3239,10 +3339,18 @@ function InspectionForm({
   );
 }
 
-const VehicleInspectionCard: React.FC<{ vehicle: any; onClick: () => any; onPlateClick: (e: React.MouseEvent) => void }> = ({
+const VehicleInspectionCard: React.FC<{
+  vehicle: any;
+  onClick: () => any;
+  onPlateClick: (e: React.MouseEvent) => void;
+  isSelected?: boolean;
+  onToggleSelect?: (e: React.MouseEvent) => void;
+}> = ({
   vehicle,
   onClick,
-  onPlateClick
+  onPlateClick,
+  isSelected = false,
+  onToggleSelect
 }) => {
   const [expiredCount, setExpiredCount] = useState<number | null>(null);
 
@@ -3288,9 +3396,25 @@ const VehicleInspectionCard: React.FC<{ vehicle: any; onClick: () => any; onPlat
     <motion.div
       layout
       onClick={onClick}
-      className="!bg-white dark:!bg-white border border-outline-variant rounded-2xl overflow-hidden shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all duration-300 cursor-pointer group flex flex-col h-full relative"
+      className={`!bg-white dark:!bg-white border rounded-2xl overflow-hidden shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all duration-300 cursor-pointer group flex flex-col h-full relative ${
+        isSelected ? 'border-primary ring-2 ring-primary/40' : 'border-outline-variant'
+      }`}
     >
       <div className="relative h-44 overflow-hidden bg-white flex items-center justify-center p-4 border-b border-outline-variant/30">
+        {onToggleSelect && (
+          <button
+            type="button"
+            onClick={onToggleSelect}
+            className={`absolute top-3 left-3 w-6 h-6 rounded-md border flex items-center justify-center transition-colors z-10 ${
+              isSelected
+                ? 'bg-primary border-primary text-white shadow-sm'
+                : 'bg-white/90 border-slate-300 text-transparent hover:border-primary'
+            }`}
+            title={isSelected ? 'Remover da seleção' : 'Selecionar para PDF consolidado'}
+          >
+            <span className="material-symbols-outlined text-[16px]">check</span>
+          </button>
+        )}
         <img
           className="w-full h-full object-contain transition-transform duration-500 group-hover:scale-110"
           src={
@@ -3432,10 +3556,17 @@ export function Inspections() {
   const [checklistToDelete, setChecklistToDelete] = useState<any | null>(null);
   const [isDeletingChecklist, setIsDeletingChecklist] = useState(false);
 
+  const [searchParams] = useSearchParams();
   const [searchQuery, setSearchQuery] = useLocalStorageState(
     "inspections_searchQuery",
     "",
   );
+  const urlSearch = searchParams.get("search");
+  useEffect(() => {
+    if (urlSearch !== null) {
+      setSearchQuery(urlSearch);
+    }
+  }, [urlSearch]);
   const [filterWork, setFilterWork] = useLocalStorageState<string[]>(
     "inspections_filterWorkArr",
     [],
@@ -3451,6 +3582,11 @@ export function Inspections() {
   const [sortField, setSortField] = useLocalStorageState<string>('inspections_sortField', '');
   const [sortOrder, setSortOrder] = useLocalStorageState<'asc' | 'desc'>('inspections_sortOrder', 'asc');
   const [selectedChecklist, setSelectedChecklist] = useState<any | null>(null);
+  const [selectedVehicleIds, setSelectedVehicleIds] = useState<string[]>([]);
+  const [selectedChecklistIds, setSelectedChecklistIds] = useState<string[]>([]);
+  const [isBatchPdfModalOpen, setIsBatchPdfModalOpen] = useState(false);
+  const [batchPdfNotes, setBatchPdfNotes] = useState('');
+  const [isExportingBatchPdf, setIsExportingBatchPdf] = useState(false);
 
   const assignedDriversForModal = detailsModalVehicle
     ? drivers.filter((d) =>
@@ -3847,6 +3983,279 @@ export function Inspections() {
     }
   };
 
+  const handleBatchConsolidatedPDF = async () => {
+    const isVehiclesTab = activeTab === 'vehicles';
+    const count = isVehiclesTab ? selectedVehicleIds.length : selectedChecklistIds.length;
+    if (count === 0) return;
+
+    setIsExportingBatchPdf(true);
+    try {
+      const pdf = new jsPDF('p', 'mm', 'a4');
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+      const signerName = userData?.signatureInfo?.fullName || userData?.name || 'USUÁRIO DO SISTEMA';
+
+      if (isVehiclesTab) {
+        const selectedVehicles = selectedVehicleIds
+          .map(vid => vehicles.find(v => v.id === vid))
+          .filter(Boolean);
+
+        // Fetch items & records per selected vehicle
+        const vehiclePayloads = await Promise.all(
+          selectedVehicles.map(async (veh) => {
+            const [itemsSnap, recordsSnap] = await Promise.all([
+              getDocs(query(collection(db, `inspections/${veh.id}/items`))),
+              getDocs(query(collection(db, `inspections/${veh.id}/records`))),
+            ]);
+            const vItems = itemsSnap.docs.map(d => ({ id: d.id, ...d.data() } as InspectionItem));
+            const vRecMap: Record<string, InspectionRecord> = {};
+            recordsSnap.docs.forEach(d => {
+              const data = { id: d.id, ...d.data() } as InspectionRecord;
+              vRecMap[data.itemId || d.id] = data;
+            });
+            let outdatedCount = 0;
+            vItems.forEach(it => {
+              const rec = vRecMap[it.id];
+              if (rec) {
+                const { isOutdated } = calculateProgress(it, rec, veh.currentKM || 0);
+                if (isOutdated) outdatedCount++;
+              }
+            });
+            return { vehicle: veh, items: vItems, recordsMap: vRecMap, outdatedCount };
+          })
+        );
+
+        pdf.setFillColor(15, 23, 42);
+        pdf.rect(0, 0, pageWidth, 32, 'F');
+        pdf.setTextColor(255, 255, 255);
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(15);
+        pdf.text('DOSSIÊ CONSOLIDADO DE INSPEÇÕES DA FROTA', 14, 14);
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(9);
+        pdf.text(
+          `Emitido em ${new Date().toLocaleString('pt-BR')} · ${vehiclePayloads.length} veículo(s) selecionado(s)`,
+          14,
+          23
+        );
+
+        let curY = 40;
+        if (batchPdfNotes.trim()) {
+          pdf.setFont('helvetica', 'bold');
+          pdf.setFontSize(8);
+          pdf.setTextColor(37, 99, 235);
+          pdf.text('ANOTAÇÕES CONSOLIDADAS DO LOTE:', 14, curY);
+          pdf.setFont('helvetica', 'normal');
+          pdf.setFontSize(9);
+          pdf.setTextColor(30, 41, 59);
+          const obsLines = pdf.splitTextToSize(batchPdfNotes.trim(), 182);
+          pdf.text(obsLines, 14, curY + 5);
+          curY += (obsLines.length * 4.5) + 10;
+        }
+
+        autoTable(pdf, {
+          startY: curY,
+          head: [['Placa', 'Modelo', 'KM Atual', 'Itens Avaliados', 'Itens Vencidos']],
+          body: vehiclePayloads.map(p => [
+            p.vehicle.plate || '-',
+            `${p.vehicle.brand || ''} ${p.vehicle.model || ''}`.trim() || '-',
+            `${formatKM(p.vehicle.currentKM || 0)} km`,
+            String(p.items.length),
+            String(p.outdatedCount),
+          ]),
+          theme: 'grid',
+          styles: { fontSize: 8, cellPadding: 2.5 },
+          headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
+        });
+
+        for (const payload of vehiclePayloads) {
+          pdf.addPage();
+          pdf.setFillColor(241, 245, 249);
+          pdf.rect(14, 12, pageWidth - 28, 18, 'F');
+          pdf.setFont('helvetica', 'bold');
+          pdf.setFontSize(12);
+          pdf.setTextColor(15, 23, 42);
+          pdf.text(`${payload.vehicle.plate} · ${payload.vehicle.brand || ''} ${payload.vehicle.model || ''}`.trim(), 18, 20);
+          pdf.setFont('helvetica', 'normal');
+          pdf.setFontSize(8.5);
+          pdf.setTextColor(71, 85, 105);
+          pdf.text(
+            `KM Atual: ${formatKM(payload.vehicle.currentKM || 0)} km · Vencidos: ${payload.outdatedCount}`,
+            18,
+            26
+          );
+
+          const rows = payload.items.map(it => {
+            const rec = payload.recordsMap[it.id];
+            const { descRemaining, isOutdated } = rec
+              ? calculateProgress(it, rec, payload.vehicle.currentKM || 0)
+              : { descRemaining: 'Sem registro', isOutdated: false };
+            return [
+              it.name,
+              `${it.periodicityKM || 0} ${it.unit || 'km'}`,
+              rec?.conformity || '-',
+              rec?.nextMaintenanceKM ? `${formatKM(rec.nextMaintenanceKM)} km` : (rec?.nextMaintenanceDate || '-'),
+              isOutdated ? `VENCIDO (${descRemaining})` : descRemaining,
+            ];
+          });
+
+          autoTable(pdf, {
+            startY: 34,
+            head: [['Item', 'Periodicidade', 'Conf.', 'Próxima Revisão', 'Situação']],
+            body: rows.length > 0 ? rows : [['Nenhum item cadastrado', '-', '-', '-', '-']],
+            theme: 'grid',
+            styles: { fontSize: 7.5, cellPadding: 2 },
+            headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
+          });
+        }
+      } else {
+        const selectedChecklists = selectedChecklistIds
+          .map(cid => checklistHistory.find(h => h.id === cid))
+          .filter(Boolean);
+
+        pdf.setFillColor(15, 23, 42);
+        pdf.rect(0, 0, pageWidth, 32, 'F');
+        pdf.setTextColor(255, 255, 255);
+        pdf.setFont('helvetica', 'bold');
+        pdf.setFontSize(15);
+        pdf.text('RELATÓRIO CONSOLIDADO DE CHECKLISTS', 14, 14);
+        pdf.setFont('helvetica', 'normal');
+        pdf.setFontSize(9);
+        pdf.text(
+          `Emitido em ${new Date().toLocaleString('pt-BR')} · ${selectedChecklists.length} checklist(s) selecionado(s)`,
+          14,
+          23
+        );
+
+        let curY = 40;
+        if (batchPdfNotes.trim()) {
+          pdf.setFont('helvetica', 'bold');
+          pdf.setFontSize(8);
+          pdf.setTextColor(37, 99, 235);
+          pdf.text('ANOTAÇÕES CONSOLIDADAS DO LOTE:', 14, curY);
+          pdf.setFont('helvetica', 'normal');
+          pdf.setFontSize(9);
+          pdf.setTextColor(30, 41, 59);
+          const obsLines = pdf.splitTextToSize(batchPdfNotes.trim(), 182);
+          pdf.text(obsLines, 14, curY + 5);
+          curY += (obsLines.length * 4.5) + 10;
+        }
+
+        autoTable(pdf, {
+          startY: curY,
+          head: [['Data', 'Placa', 'Modelo', 'Motorista', 'Conformidade']],
+          body: selectedChecklists.map(chk => {
+            const total = chk.items?.length || 0;
+            const ok = (chk.items || []).filter((i: any) => i.conformidade === 'Em conformidade').length;
+            return [
+              chk.date?.includes('-') ? chk.date.split('-').reverse().join('/') : (chk.date || '-'),
+              chk.vehiclePlate || '-',
+              chk.vehicleModel || '-',
+              chk.driverName || '-',
+              total > 0 ? `${ok}/${total} conformes` : '-',
+            ];
+          }),
+          theme: 'grid',
+          styles: { fontSize: 8, cellPadding: 2.5 },
+          headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
+        });
+
+        for (const chk of selectedChecklists) {
+          pdf.addPage();
+          pdf.setFillColor(241, 245, 249);
+          pdf.rect(14, 12, pageWidth - 28, 18, 'F');
+          pdf.setFont('helvetica', 'bold');
+          pdf.setFontSize(12);
+          pdf.setTextColor(15, 23, 42);
+          pdf.text(`Checklist: ${chk.vehiclePlate} · ${chk.vehicleModel || ''}`.trim(), 18, 20);
+          pdf.setFont('helvetica', 'normal');
+          pdf.setFontSize(8.5);
+          pdf.setTextColor(71, 85, 105);
+          pdf.text(
+            `Data: ${chk.date || '-'} · Motorista: ${chk.driverName || '-'} · KM: ${formatKM(chk.kmAtClosure ?? chk.vehicleKM ?? 0)} km`,
+            18,
+            26
+          );
+
+          const chkRows = (chk.items || []).map((it: any) => [
+            it.item || '-',
+            it.category || 'Geral',
+            it.conformidade || '-',
+            it.service || 'NENHUMA',
+          ]);
+
+          autoTable(pdf, {
+            startY: 34,
+            head: [['Item', 'Categoria', 'Status', 'Observações / Serviços']],
+            body: chkRows.length > 0 ? chkRows : [['Sem itens registrados', '-', '-', '-']],
+            theme: 'grid',
+            styles: { fontSize: 7.5, cellPadding: 2 },
+            headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
+          });
+        }
+      }
+
+      // Digital Signature on final page
+      const lastPage = (pdf as any).internal.getNumberOfPages();
+      pdf.setPage(lastPage);
+      let sigY = ((pdf as any).lastAutoTable?.finalY || 80) + 12;
+      if (sigY + 40 > pageHeight - 15) {
+        pdf.addPage();
+        sigY = 20;
+      }
+
+      const signatureId = await createSignature({
+        documentType: isVehiclesTab ? 'Dossiê Consolidado de Inspeções' : 'Relatório Consolidado de Checklists',
+        documentTitle: `Lote Consolidado (${count} registro(s))`,
+      });
+
+      if (signatureId) {
+        const verifyUrl = generateVerificationUrl(signatureId);
+        const qrCodeDataUrl = await getQRCodeDataUrl(verifyUrl);
+        pdf.setFillColor(248, 250, 252);
+        pdf.roundedRect(14, sigY, pageWidth - 28, 36, 3, 3, 'F');
+        pdf.setDrawColor(226, 232, 240);
+        pdf.roundedRect(14, sigY, pageWidth - 28, 36, 3, 3, 'S');
+        if (qrCodeDataUrl) pdf.addImage(qrCodeDataUrl, 'JPEG', 18, sigY + 3, 30, 30);
+        pdf.setFontSize(9.5);
+        pdf.setTextColor(30, 41, 59);
+        pdf.setFont('helvetica', 'bold');
+        pdf.text('LOTE CONSOLIDADO ASSINADO DIGITALMENTE', 54, sigY + 9);
+        pdf.setFontSize(10);
+        pdf.setTextColor(0, 0, 0);
+        pdf.text(`por ${signerName.toUpperCase()}`, 54, sigY + 15);
+        pdf.setFontSize(7.5);
+        pdf.setFont('helvetica', 'normal');
+        pdf.setTextColor(37, 99, 235);
+        pdf.text(verifyUrl, 54, sigY + 22);
+        pdf.setTextColor(100, 116, 139);
+        pdf.text(`Código: ${signatureId}`, 54, sigY + 29);
+      }
+
+      const totalPages = (pdf as any).internal.getNumberOfPages();
+      for (let i = 1; i <= totalPages; i++) {
+        pdf.setPage(i);
+        pdf.setFontSize(8);
+        pdf.setTextColor(150);
+        pdf.text('ROTA 360 - Exportação Consolidada', 14, pageHeight - 8);
+        const pText = `Pág. ${i}/${totalPages}`;
+        pdf.text(pText, pageWidth - 14 - pdf.getTextWidth(pText), pageHeight - 8);
+      }
+
+      pdf.save(
+        `${isVehiclesTab ? 'Inspecoes_Frota' : 'Checklists'}_Consolidado_${count}_${Date.now()}.pdf`
+      );
+      setIsBatchPdfModalOpen(false);
+      setBatchPdfNotes('');
+      if (isVehiclesTab) setSelectedVehicleIds([]);
+      else setSelectedChecklistIds([]);
+    } catch (error) {
+      console.error('Erro ao gerar PDF consolidado de inspeções:', error);
+    } finally {
+      setIsExportingBatchPdf(false);
+    }
+  };
+
   let filteredVehicles = vehicles.filter((v) => {
     const matchesSearch =
       (v.plate || "").toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -4166,6 +4575,71 @@ export function Inspections() {
         </div>
       </motion.div>
 
+      {/* Barra de Ações Rápidas em Lote */}
+      {!loading && (
+        (activeTab === "vehicles" && selectedVehicleIds.length > 0) ||
+        (activeTab === "history" && selectedChecklistIds.length > 0)
+      ) && (
+        <div className="bg-surface-container-lowest border border-primary/40 rounded-2xl p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+              <span className="material-symbols-outlined text-[20px]">checklist</span>
+            </div>
+            <div>
+              <p className="text-sm font-bold text-on-surface tabular-nums">
+                {activeTab === "vehicles" ? selectedVehicleIds.length : selectedChecklistIds.length}{" "}
+                {activeTab === "vehicles" ? "veículo(s) selecionado(s)" : "checklist(s) selecionado(s)"}
+              </p>
+              <p className="text-xs text-on-surface-variant">
+                Exporte todos os itens selecionados em um único PDF consolidado com anotações.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (activeTab === "vehicles") {
+                  setSelectedVehicleIds(
+                    selectedVehicleIds.length === filteredVehicles.length
+                      ? []
+                      : filteredVehicles.map(v => v.id)
+                  );
+                } else {
+                  setSelectedChecklistIds(
+                    selectedChecklistIds.length === filteredHistory.length
+                      ? []
+                      : filteredHistory.map(h => h.id)
+                  );
+                }
+              }}
+              className="px-3 py-2 rounded-xl text-xs font-semibold border border-outline-variant bg-surface-container-low hover:bg-surface-container text-on-surface transition-colors"
+            >
+              {(activeTab === "vehicles"
+                ? selectedVehicleIds.length === filteredVehicles.length
+                : selectedChecklistIds.length === filteredHistory.length)
+                ? "Desmarcar Todos"
+                : "Selecionar Todos"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsBatchPdfModalOpen(true)}
+              className="px-4 py-2 rounded-xl text-xs font-bold bg-primary text-on-primary hover:opacity-90 flex items-center gap-1.5 shadow-sm transition-opacity"
+            >
+              <span className="material-symbols-outlined text-[18px]">picture_as_pdf</span>
+              PDF Consolidado ({activeTab === "vehicles" ? selectedVehicleIds.length : selectedChecklistIds.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => activeTab === "vehicles" ? setSelectedVehicleIds([]) : setSelectedChecklistIds([])}
+              className="px-3 py-2 rounded-xl text-xs font-semibold text-on-surface-variant hover:text-error hover:bg-error/10 transition-colors"
+            >
+              Limpar
+            </button>
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="p-8 text-center text-on-surface-variant flex flex-col items-center gap-2">
           <span className="material-symbols-outlined animate-spin">
@@ -4194,6 +4668,15 @@ export function Inspections() {
                   <VehicleInspectionCard
                     key={vehicle.id}
                     vehicle={vehicle}
+                    isSelected={selectedVehicleIds.includes(vehicle.id)}
+                    onToggleSelect={(e: React.MouseEvent) => {
+                      e.stopPropagation();
+                      setSelectedVehicleIds(prev =>
+                        prev.includes(vehicle.id)
+                          ? prev.filter(item => item !== vehicle.id)
+                          : [...prev, vehicle.id]
+                      );
+                    }}
                     onClick={() => {
                       navigate(`/inspections/${vehicle.id}`);
                     }}
@@ -4215,6 +4698,16 @@ export function Inspections() {
               <table className="w-full text-left min-w-[800px]">
                 <thead>
                   <tr className="bg-surface-container-low border-b border-outline-variant text-[12px] font-bold text-on-surface-variant uppercase tracking-wider">
+                    <th className="px-4 py-4 w-10 text-center">
+                      <input
+                        type="checkbox"
+                        checked={filteredVehicles.length > 0 && selectedVehicleIds.length === filteredVehicles.length}
+                        onChange={(e) =>
+                          setSelectedVehicleIds(e.target.checked ? filteredVehicles.map(v => v.id) : [])
+                        }
+                        className="w-4 h-4 rounded text-primary focus:ring-primary cursor-pointer"
+                      />
+                    </th>
                     <th className="px-6 py-4">Veículo</th>
                     <th className="px-6 py-4">Obra / Centro de Custo</th>
                     <th className="px-6 py-4">Status</th>
@@ -4226,8 +4719,20 @@ export function Inspections() {
                   {filteredVehicles.map((vehicle) => (
                     <tr
                       key={vehicle.id}
-                      className="hover:bg-surface-container-low transition-colors group"
+                      className={`hover:bg-surface-container-low transition-colors group ${selectedVehicleIds.includes(vehicle.id) ? 'bg-primary/5' : ''}`}
                     >
+                      <td className="px-4 py-4 text-center">
+                        <input
+                          type="checkbox"
+                          checked={selectedVehicleIds.includes(vehicle.id)}
+                          onChange={() =>
+                            setSelectedVehicleIds(prev =>
+                              prev.includes(vehicle.id) ? prev.filter(id => id !== vehicle.id) : [...prev, vehicle.id]
+                            )
+                          }
+                          className="w-4 h-4 rounded text-primary focus:ring-primary cursor-pointer"
+                        />
+                      </td>
                       <td className="px-6 py-4">
                         <div className="flex items-center gap-3">
                           <div className="w-12 h-12 rounded-xl overflow-hidden bg-white p-1 border border-outline-variant/30 shadow-sm flex items-center justify-center">
@@ -4312,6 +4817,16 @@ export function Inspections() {
             <table className="w-full text-left min-w-[800px]">
               <thead>
                 <tr className="bg-surface-container-low border-b border-outline-variant text-[12px] font-bold text-on-surface-variant uppercase tracking-wider">
+                  <th className="px-4 py-4 w-10 text-center">
+                    <input
+                      type="checkbox"
+                      checked={filteredHistory.length > 0 && selectedChecklistIds.length === filteredHistory.length}
+                      onChange={(e) =>
+                        setSelectedChecklistIds(e.target.checked ? filteredHistory.map(h => h.id) : [])
+                      }
+                      className="w-4 h-4 rounded text-primary focus:ring-primary cursor-pointer"
+                    />
+                  </th>
                   <th className="px-6 py-4">Data</th>
                   <th className="px-6 py-4">Veículo</th>
                   <th className="px-6 py-4">Motorista</th>
@@ -4323,9 +4838,21 @@ export function Inspections() {
                 {filteredHistory.map((item) => (
                   <tr
                     key={item.id}
-                    className="hover:bg-surface-container-low transition-colors group cursor-pointer"
+                    className={`hover:bg-surface-container-low transition-colors group cursor-pointer ${selectedChecklistIds.includes(item.id) ? 'bg-primary/5' : ''}`}
                     onClick={() => setSelectedChecklist(item)}
                   >
+                    <td className="px-4 py-4 text-center" onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        checked={selectedChecklistIds.includes(item.id)}
+                        onChange={() =>
+                          setSelectedChecklistIds(prev =>
+                            prev.includes(item.id) ? prev.filter(id => id !== item.id) : [...prev, item.id]
+                          )
+                        }
+                        className="w-4 h-4 rounded text-primary focus:ring-primary cursor-pointer"
+                      />
+                    </td>
                     <td className="px-6 py-4 text-sm font-medium">
                       {item.date?.includes('-') ? item.date.split('-').reverse().join('/') : item.date}
                     </td>
@@ -4606,20 +5133,38 @@ export function Inspections() {
 
                 <div className="col-span-12 lg:col-span-4 flex flex-col gap-6">
                   {/* Status Documentation */}
-                  <div className={`p-6 rounded-2xl border-l-4 flex items-start gap-4 shadow-sm h-full ${detailsModalVehicle.exerciceStatus === 'Vencido' ? 'bg-red-50 border-red-500' : 'bg-blue-50 border-blue-500'}`}>
-                    <div className={`h-12 w-12 rounded-full flex items-center justify-center shrink-0 ${detailsModalVehicle.exerciceStatus === 'Vencido' ? 'bg-red-100' : 'bg-blue-100'}`}>
-                      <span className={`material-symbols-outlined ${detailsModalVehicle.exerciceStatus === 'Vencido' ? 'text-red-500' : 'text-blue-600'}`}>
-                        {detailsModalVehicle.exerciceStatus === 'Vencido' ? 'warning' : 'verified'}
-                      </span>
-                    </div>
-                    <div>
-                      <h3 className="text-[10px] font-bold text-slate-500 dark:text-slate-500 uppercase tracking-widest mb-1">Status Documentação</h3>
-                      <p className="text-[20px] font-bold mb-1 text-slate-800 dark:text-slate-800">Exercício {detailsModalVehicle.exerciceYear || '2026'}</p>
-                      <p className={`text-sm font-medium ${detailsModalVehicle.exerciceStatus === 'Vencido' ? 'text-red-600' : 'text-slate-500 dark:text-slate-500 opacity-70'}`}>
-                        {detailsModalVehicle.exerciceStatus === 'Vencido' ? 'O licenciamento está atrasado.' : 'Documentação em dia e verificada.'}
-                      </p>
-                    </div>
-                  </div>
+                  {(() => {
+                    const docInfo = getDocumentationStatusInfo(detailsModalVehicle);
+                    const isExpired = docInfo.state === 'expired';
+                    const isPending = docInfo.state === 'pending';
+                    return (
+                      <div className={`p-6 rounded-2xl border-l-4 flex items-start gap-4 shadow-sm h-full ${
+                        isExpired ? 'bg-red-50 border-red-500' : isPending ? 'bg-amber-50 border-amber-500' : 'bg-blue-50 border-blue-500'
+                      }`}>
+                        <div className={`h-12 w-12 rounded-full flex items-center justify-center shrink-0 ${
+                          isExpired ? 'bg-red-100' : isPending ? 'bg-amber-100' : 'bg-blue-100'
+                        }`}>
+                          <span className={`material-symbols-outlined ${
+                            isExpired ? 'text-red-500' : isPending ? 'text-amber-600' : 'text-blue-600'
+                          }`}>
+                            {isExpired ? 'warning' : isPending ? 'pending_actions' : 'verified'}
+                          </span>
+                        </div>
+                        <div>
+                          <h3 className="text-[10px] font-bold text-slate-500 dark:text-slate-500 uppercase tracking-widest mb-1">Status Documentação</h3>
+                          <p className="text-[20px] font-bold mb-1 text-slate-800 dark:text-slate-800">{docInfo.yearLabel}</p>
+                          <p className={`text-sm font-medium ${
+                            isExpired ? 'text-red-600' : isPending ? 'text-amber-700' : 'text-slate-500 dark:text-slate-500 opacity-70'
+                          }`}>
+                            {docInfo.message}
+                          </p>
+                          {docInfo.updatedAtLabel && (
+                            <p className="text-[11px] text-slate-500 mt-1">Verificado em {docInfo.updatedAtLabel}</p>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {/* Odometer Card */}
                   <div className="bg-white dark:bg-white border border-slate-100 dark:border-slate-100 p-6 rounded-2xl shadow-sm flex flex-col justify-between h-full">
@@ -4801,6 +5346,70 @@ export function Inspections() {
         </div>
     )}
   </AnimatePresence>
+
+  {/* Modal de Exportação Consolidada em Lote */}
+  {isBatchPdfModalOpen && (
+    <div
+      className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150"
+      onClick={() => setIsBatchPdfModalOpen(false)}
+    >
+      <div
+        className="bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="p-5 border-b border-outline-variant bg-surface-container-low flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <span className="material-symbols-outlined text-primary">picture_as_pdf</span>
+            <h3 className="text-lg font-semibold text-on-surface">
+              PDF Consolidado ({activeTab === 'vehicles' ? selectedVehicleIds.length : selectedChecklistIds.length}{' '}
+              {activeTab === 'vehicles' ? 'veículos' : 'checklists'})
+            </h3>
+          </div>
+          <button
+            onClick={() => setIsBatchPdfModalOpen(false)}
+            className="p-1 text-on-surface-variant hover:text-error rounded-lg transition-colors"
+          >
+            <span className="material-symbols-outlined">close</span>
+          </button>
+        </div>
+        <div className="p-5 space-y-4">
+          <p className="text-sm text-on-surface-variant">
+            Será gerado um arquivo PDF único com quadro resumo inicial, todos os registros selecionados detalhados em sequência e assinatura digital.
+          </p>
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wider text-on-surface-variant mb-1.5">
+              Observações Consolidadas do Lote (Opcional)
+            </label>
+            <textarea
+              rows={3}
+              value={batchPdfNotes}
+              onChange={(e) => setBatchPdfNotes(e.target.value)}
+              placeholder="Ex: Dossiê de auditoria preventiva da Obra X..."
+              className="w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm text-on-surface outline-none focus:border-primary"
+            />
+          </div>
+        </div>
+        <div className="p-4 bg-surface-container-low border-t border-outline-variant flex justify-end gap-3">
+          <button
+            onClick={() => setIsBatchPdfModalOpen(false)}
+            className="px-4 py-2 border border-outline-variant rounded-xl text-sm font-semibold text-on-surface hover:bg-surface-container transition-colors"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={handleBatchConsolidatedPDF}
+            disabled={isExportingBatchPdf}
+            className="px-5 py-2 bg-primary text-on-primary rounded-xl text-sm font-semibold hover:opacity-90 disabled:opacity-50 flex items-center gap-2 transition-opacity"
+          >
+            <span className={`material-symbols-outlined text-[18px] ${isExportingBatchPdf ? 'animate-spin' : ''}`}>
+              {isExportingBatchPdf ? 'progress_activity' : 'download'}
+            </span>
+            {isExportingBatchPdf ? 'Gerando PDF...' : 'Gerar PDF Consolidado'}
+          </button>
+        </div>
+      </div>
+    </div>
+  )}
     </div>
   );
 }

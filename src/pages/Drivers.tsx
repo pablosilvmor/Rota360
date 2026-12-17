@@ -47,6 +47,13 @@ export function Drivers() {
   const [workFilter, setWorkFilter] = useLocalStorageState('drivers_workFilter', '');
 
   const editingDriver = drivers.find(d => d.id === editingDriverId) || null;
+  const urlSearch = searchParams.get('search');
+
+  useEffect(() => {
+    if (urlSearch !== null) {
+      setSearchTerm(urlSearch);
+    }
+  }, [urlSearch]);
 
   useEffect(() => {
     if (editingDriver) {

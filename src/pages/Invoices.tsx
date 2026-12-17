@@ -10,9 +10,11 @@ import JSZip from 'jszip';
 import { useAuth } from '../contexts/AuthContext';
 import { useData } from '../contexts/DataContext';
 import { useLocalStorageState } from '../hooks/useLocalStorageState';
-import { useNavigate } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { createSignature, getQRCodeDataUrl, generateVerificationUrl } from '../utils/pdfSignature';
 import { PrivateValue, usePrivacy } from '../contexts/PrivacyContext';
+import { SavedFiltersBar } from '../components/SavedFiltersBar';
+import { getDocumentationStatusInfo } from '../lib/documentationStatus';
 
 export interface Invoice {
   id: string;
@@ -78,6 +80,7 @@ export function Invoices() {
     loadingInvoices: loading 
   } = useData();
   
+  const [searchParams, setSearchParams] = useSearchParams();
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [filterLinkedOnly, setFilterLinkedOnly] = useState<boolean>(false);
@@ -90,6 +93,10 @@ export function Invoices() {
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
   const [invoiceNotes, setInvoiceNotes] = useState("");
   const [isExporting, setIsExporting] = useState(false);
+  const [isConsolidatedModalOpen, setIsConsolidatedModalOpen] = useState(false);
+  const [consolidatedNotes, setConsolidatedNotes] = useState('');
+  const [isBatchNoteModalOpen, setIsBatchNoteModalOpen] = useState(false);
+  const [batchNoteText, setBatchNoteText] = useState('');
   const [zoom, setZoom] = useState(1);
   const [originalHadNoPlate, setOriginalHadNoPlate] = useState(false);
   const [activeTab, setActiveTab] = useState<'invoices' | 'history' | 'draft'>('invoices');
@@ -134,6 +141,31 @@ export function Invoices() {
   const [columnFilters, setColumnFilters] = useLocalStorageState('invoice_columnFilters', {} as Record<string, string[]>);
   const [openFilter, setOpenFilter] = useState<string | null>(null);
   const [filterSearch, setFilterSearch] = useState('');
+
+  const urlInvoiceId = searchParams.get('invoiceId');
+  const urlSearch = searchParams.get('search');
+
+  useEffect(() => {
+    if (urlSearch !== null) {
+      setSearchTerm(urlSearch);
+      setCurrentPage(1);
+    }
+  }, [urlSearch]);
+
+  useEffect(() => {
+    if (urlInvoiceId && invoices.length > 0) {
+      const target = invoices.find(inv => inv.id === urlInvoiceId) || drafts.find(inv => inv.id === urlInvoiceId);
+      if (target) {
+        setPreviewInvoice(target);
+        setInvoiceNotes(target.notes || '');
+        setZoom(window.innerWidth < 1024 ? 0.45 : 1);
+        setOriginalHadNoPlate(!target.linkedVehicle);
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.delete('invoiceId');
+        setSearchParams(nextParams, { replace: true });
+      }
+    }
+  }, [urlInvoiceId, invoices, drafts]);
 
   const handleMassDelete = async () => {
     if (selectedInvoices.length === 0) return;
@@ -647,9 +679,12 @@ export function Invoices() {
     return `${dateStr}_${nameStr}_NF.${invoice.number}_$${valStr}.pdf`;
   };
 
-  const executePDFExport = async (invoice: Invoice, notesParam?: string) => {
-    const doc = new jsPDF('p', 'mm', 'a4');
-    const width = doc.internal.pageSize.getWidth();
+  const appendInvoiceToPDF = async (
+    doc: jsPDF,
+    invoice: Invoice,
+    notesParam?: string,
+    options?: { skipSignature?: boolean }
+  ) => {
     let currentY = 10;
     
     const drawBox = (x: number, y: number, w: number, h: number, title?: string, content?: string | string[], valueX?: number, valueY?: number, isBold: boolean = false) => {
@@ -899,7 +934,7 @@ export function Invoices() {
     }
 
     // Assinatura (only logic without UI)
-    if (notesParam) {
+    if (notesParam && !options?.skipSignature) {
        if (finalY > 250) {
           doc.addPage();
           finalY = 20;
@@ -975,7 +1010,11 @@ export function Invoices() {
           doc.text(`Código de Validação: ${signatureId}`, 56, finalY + 36);
        }
     }
-    
+  };
+
+  const executePDFExport = async (invoice: Invoice, notesParam?: string) => {
+    const doc = new jsPDF('p', 'mm', 'a4');
+    await appendInvoiceToPDF(doc, invoice, notesParam);
     const arrayBuffer = doc.output('arraybuffer');
     return new Blob([arrayBuffer], { type: 'application/pdf' });
   };
@@ -1088,6 +1127,156 @@ export function Invoices() {
        setNotification({ message: 'Erro ao gerar lote de PDFs', type: 'error' });
      }
      setIsExporting(false);
+  };
+
+  const handleConsolidatedPDFExport = async () => {
+    if (selectedInvoices.length === 0) {
+      setNotification({ message: 'Selecione pelo menos uma nota fiscal.', type: 'info' });
+      return;
+    }
+
+    setIsExporting(true);
+    try {
+      const dataPool = activeTab === 'draft' ? drafts : invoices;
+      const targetList = selectedInvoices
+        .map(id => dataPool.find(i => i.id === id))
+        .filter((inv): inv is Invoice => Boolean(inv));
+
+      if (targetList.length === 0) {
+        setIsExporting(false);
+        return;
+      }
+
+      const pdfDoc = new jsPDF('p', 'mm', 'a4');
+      const totalSum = targetList.reduce((acc, inv) => acc + (Number(inv.value) || 0), 0);
+
+      // Cover / Consolidated Summary Page
+      pdfDoc.setFillColor(15, 23, 42);
+      pdfDoc.rect(0, 0, 210, 32, 'F');
+      pdfDoc.setTextColor(255, 255, 255);
+      pdfDoc.setFont('helvetica', 'bold');
+      pdfDoc.setFontSize(16);
+      pdfDoc.text('RELATÓRIO CONSOLIDADO DE NOTAS FISCAIS', 14, 15);
+      pdfDoc.setFont('helvetica', 'normal');
+      pdfDoc.setFontSize(9);
+      pdfDoc.text(
+        `Gerado em ${new Date().toLocaleString('pt-BR')} · ${targetList.length} documento(s) · Total: R$ ${totalSum.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`,
+        14,
+        24
+      );
+
+      let summaryStartY = 40;
+      if (consolidatedNotes.trim()) {
+        pdfDoc.setFont('helvetica', 'bold');
+        pdfDoc.setFontSize(8);
+        pdfDoc.setTextColor(37, 99, 235);
+        pdfDoc.text('ANOTAÇÃO CONSOLIDADA DO LOTE:', 14, summaryStartY);
+        pdfDoc.setFont('helvetica', 'normal');
+        pdfDoc.setFontSize(9);
+        pdfDoc.setTextColor(30, 41, 59);
+        const splitObs = pdfDoc.splitTextToSize(consolidatedNotes.trim(), 182);
+        pdfDoc.text(splitObs, 14, summaryStartY + 5);
+        summaryStartY += (splitObs.length * 4.5) + 10;
+      }
+
+      autoTable(pdfDoc, {
+        startY: summaryStartY,
+        head: [['NF Nº', 'Emissão', 'Emitente', 'Veículo', 'Anotação', 'Valor (R$)']],
+        body: targetList.map(inv => [
+          inv.number || '-',
+          inv.issueDate ? inv.issueDate.split('-').reverse().join('/') : '-',
+          (inv.issuerName || '-').slice(0, 34),
+          inv.linkedVehicle || 'Não vinc.',
+          (inv.notes || '-').slice(0, 36),
+          Number(inv.value || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })
+        ]),
+        foot: [['TOTAL GERAL', '', `${targetList.length} NF(s)`, '', '', `R$ ${totalSum.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`]],
+        theme: 'grid',
+        styles: { fontSize: 7.5, cellPadding: 2 },
+        headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
+        footStyles: { fillColor: [241, 245, 249], textColor: [15, 23, 42], fontStyle: 'bold' },
+        columnStyles: { 5: { halign: 'right' } }
+      });
+
+      const summaryEndY = ((pdfDoc as any).lastAutoTable?.finalY || 120) + 10;
+      const signatureId = await createSignature({
+        documentType: 'Exportação Consolidada de Notas Fiscais',
+        documentTitle: `Lote Consolidado (${targetList.length} NFs) - R$ ${totalSum.toLocaleString('pt-BR', { minimumFractionDigits: 2 })}`
+      });
+
+      if (signatureId) {
+        let sigY = summaryEndY;
+        if (sigY > 245) {
+          pdfDoc.addPage();
+          sigY = 20;
+        }
+        const verifyUrl = generateVerificationUrl(signatureId);
+        const qrCodeDataUrl = await getQRCodeDataUrl(verifyUrl);
+        const pageWidth = pdfDoc.internal.pageSize.getWidth();
+        pdfDoc.setFillColor(248, 250, 252);
+        pdfDoc.roundedRect(14, sigY, pageWidth - 28, 38, 3, 3, 'F');
+        pdfDoc.setDrawColor(226, 232, 240);
+        pdfDoc.roundedRect(14, sigY, pageWidth - 28, 38, 3, 3, 'S');
+        if (qrCodeDataUrl) {
+          pdfDoc.addImage(qrCodeDataUrl, 'JPEG', 18, sigY + 4, 30, 30);
+        }
+        pdfDoc.setFontSize(9.5);
+        pdfDoc.setTextColor(30, 41, 59);
+        pdfDoc.setFont('helvetica', 'bold');
+        pdfDoc.text('LOTE CONSOLIDADO ASSINADO DIGITALMENTE', 54, sigY + 9);
+        const userName = userData?.signatureInfo?.fullName || userData?.name || 'USUÁRIO DO SISTEMA';
+        pdfDoc.setFontSize(10);
+        pdfDoc.setTextColor(0, 0, 0);
+        pdfDoc.text(`por ${userName.toUpperCase()}`, 54, sigY + 15);
+        pdfDoc.setFontSize(7.5);
+        pdfDoc.setFont('helvetica', 'normal');
+        pdfDoc.setTextColor(37, 99, 235);
+        pdfDoc.text(verifyUrl, 54, sigY + 23);
+        pdfDoc.setTextColor(100, 116, 139);
+        pdfDoc.text(`Código de Validação: ${signatureId}`, 54, sigY + 30);
+      }
+
+      // Append each selected invoice's DANFE on subsequent pages
+      for (const inv of targetList) {
+        pdfDoc.addPage();
+        const combinedNote = [inv.notes, consolidatedNotes.trim() ? `[Lote] ${consolidatedNotes.trim()}` : '']
+          .filter(Boolean)
+          .join('\n');
+        await appendInvoiceToPDF(pdfDoc, inv, combinedNote || undefined, { skipSignature: true });
+      }
+
+      pdfDoc.save(`Notas_Fiscais_Consolidado_${targetList.length}_NFs_${Date.now()}.pdf`);
+      setNotification({ message: `PDF consolidado com ${targetList.length} notas gerado com sucesso!`, type: 'success' });
+      setIsConsolidatedModalOpen(false);
+      setConsolidatedNotes('');
+      setSelectedInvoices([]);
+    } catch (err) {
+      console.error('Erro ao gerar PDF consolidado:', err);
+      setNotification({ message: 'Erro ao gerar PDF consolidado.', type: 'error' });
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleBatchNoteSave = async () => {
+    if (selectedInvoices.length === 0 || !batchNoteText.trim()) return;
+    setSyncing(true);
+    try {
+      const targetCollection = activeTab === 'draft' ? 'invoice_drafts' : 'invoices';
+      const batch = writeBatch(db);
+      for (const id of selectedInvoices) {
+        batch.update(doc(db, targetCollection, id), { notes: batchNoteText.trim() });
+      }
+      await batch.commit();
+      setNotification({ message: `Anotação aplicada a ${selectedInvoices.length} nota(s)!`, type: 'success' });
+      setIsBatchNoteModalOpen(false);
+      setBatchNoteText('');
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, 'invoices');
+      setNotification({ message: 'Erro ao salvar anotações em lote.', type: 'error' });
+    } finally {
+      setSyncing(false);
+    }
   };
 
   const currentDataSource = activeTab === 'draft' ? drafts : invoices;
@@ -1605,6 +1794,62 @@ export function Invoices() {
             </button>
 
           </div>
+
+          <div className="w-full mt-1">
+            <SavedFiltersBar
+              scope="invoices"
+              currentFilters={{
+                searchTerm,
+                filterStatus,
+                filterLinkedOnly,
+                filterMonth,
+                filterYear,
+                filterStartDate,
+                filterEndDate,
+                columnFilters,
+              }}
+              onApplyFilter={(f) => {
+                setSearchTerm(f.searchTerm || '');
+                setFilterStatus(f.filterStatus || 'all');
+                setFilterLinkedOnly(Boolean(f.filterLinkedOnly));
+                setFilterMonth(f.filterMonth || 'Todos');
+                setFilterYear(f.filterYear || 'Todos');
+                setFilterStartDate(f.filterStartDate || '');
+                setFilterEndDate(f.filterEndDate || '');
+                setColumnFilters(f.columnFilters || {});
+                setCurrentPage(1);
+              }}
+              quickSuggestions={[
+                {
+                  label: 'Mês Atual',
+                  filters: {
+                    searchTerm: '',
+                    filterStatus: 'all',
+                    filterLinkedOnly: false,
+                    filterMonth: String(new Date().getMonth() + 1),
+                    filterYear: String(new Date().getFullYear()),
+                    filterStartDate: '',
+                    filterEndDate: '',
+                    columnFilters: {},
+                  },
+                },
+                {
+                  label: 'Somente com Veículo',
+                  filters: {
+                    searchTerm: '',
+                    filterStatus: 'all',
+                    filterLinkedOnly: true,
+                    filterMonth: 'Todos',
+                    filterYear: 'Todos',
+                    filterStartDate: '',
+                    filterEndDate: '',
+                    columnFilters: {},
+                  },
+                },
+              ]}
+              placeholder="Ex: Notas do mês atual"
+            />
+          </div>
         </div>
         <div className="flex items-end justify-between px-6 bg-surface-container-low/50 border-b border-outline-variant pt-2">
           <div className="flex items-center gap-1 -mb-[1px]">
@@ -1628,20 +1873,38 @@ export function Invoices() {
             </button>
           </div>
           {(activeTab === 'invoices' || activeTab === 'draft') && selectedInvoices.length > 0 && (
-            <div className="flex items-center gap-2 pb-3">
+            <div className="flex flex-wrap items-center gap-2 pb-3">
+              <button
+                onClick={() => setIsConsolidatedModalOpen(true)}
+                disabled={isExporting}
+                className="px-4 py-2 bg-primary text-white font-bold rounded-xl flex items-center gap-2 hover:bg-primary/90 transition-colors disabled:opacity-50 shadow-md text-xs sm:text-sm"
+                title="Unir todas as notas selecionadas em um único arquivo PDF com resumo"
+              >
+                <span className={`material-symbols-outlined text-[18px] ${isExporting ? 'animate-spin' : ''}`}>
+                  {isExporting ? 'progress_activity' : 'picture_as_pdf'}
+                </span>
+                PDF Consolidado ({selectedInvoices.length})
+              </button>
               <button
                 onClick={handleMassExport}
                 disabled={isExporting}
-                className="px-4 py-2 bg-primary text-white font-bold rounded-xl flex items-center gap-2 hover:bg-primary/90 transition-colors disabled:opacity-50 shadow-md"
+                className="px-4 py-2 bg-secondary text-white font-bold rounded-xl flex items-center gap-2 hover:bg-secondary/90 transition-colors disabled:opacity-50 shadow-md text-xs sm:text-sm"
+                title="Baixar notas selecionadas em arquivos individuais compactados (.ZIP)"
               >
-                <span className={`material-symbols-outlined text-[18px] ${isExporting ? 'animate-spin' : ''}`}>
-                  {isExporting ? 'progress_activity' : 'file_download'}
-                </span>
-                Exportar ({selectedInvoices.length})
+                <span className="material-symbols-outlined text-[18px]">folder_zip</span>
+                Exportar ZIP ({selectedInvoices.length})
+              </button>
+              <button
+                onClick={() => setIsBatchNoteModalOpen(true)}
+                className="px-3.5 py-2 bg-surface-container text-on-surface border border-outline-variant font-semibold rounded-xl flex items-center gap-1.5 hover:bg-surface-container-high transition-colors text-xs sm:text-sm"
+                title="Aplicar anotação em todas as notas selecionadas"
+              >
+                <span className="material-symbols-outlined text-[18px]">edit_note</span>
+                Anotar ({selectedInvoices.length})
               </button>
               <button
                 onClick={() => setConfirmMassDelete(true)}
-                className="px-4 py-2 bg-error text-white font-bold rounded-xl flex items-center gap-2 hover:bg-error/90 transition-colors shadow-md"
+                className="px-4 py-2 bg-error text-white font-bold rounded-xl flex items-center gap-2 hover:bg-error/90 transition-colors shadow-md text-xs sm:text-sm"
               >
                 <span className="material-symbols-outlined text-[18px]">delete</span>
                 Excluir ({selectedInvoices.length})
@@ -2634,20 +2897,38 @@ export function Invoices() {
 
                   <div className="col-span-12 lg:col-span-4 flex flex-col gap-6">
                     {/* Status Documentation */}
-                    <div className={`p-6 rounded-2xl border-l-4 flex items-start gap-4 shadow-sm h-full ${detailsModalVehicle.exerciceStatus === 'Vencido' ? 'bg-red-50 border-red-500' : 'bg-blue-50 border-blue-500'}`}>
-                      <div className={`h-12 w-12 rounded-full flex items-center justify-center shrink-0 ${detailsModalVehicle.exerciceStatus === 'Vencido' ? 'bg-red-100' : 'bg-blue-100'}`}>
-                        <span className={`material-symbols-outlined ${detailsModalVehicle.exerciceStatus === 'Vencido' ? 'text-red-500' : 'text-blue-600'}`}>
-                          {detailsModalVehicle.exerciceStatus === 'Vencido' ? 'warning' : 'verified'}
-                        </span>
-                      </div>
-                      <div>
-                        <h3 className="text-[10px] font-bold text-slate-500 dark:text-slate-500 uppercase tracking-widest mb-1">Status Documentação</h3>
-                        <p className="text-[20px] font-bold mb-1 text-slate-800 dark:text-slate-800">Exercício {detailsModalVehicle.exerciceYear || '2026'}</p>
-                        <p className={`text-sm font-medium ${detailsModalVehicle.exerciceStatus === 'Vencido' ? 'text-red-600' : 'text-slate-500 dark:text-slate-500 opacity-70'}`}>
-                          {detailsModalVehicle.exerciceStatus === 'Vencido' ? 'O licenciamento está atrasado.' : 'Documentação em dia e verificada.'}
-                        </p>
-                      </div>
-                    </div>
+                    {(() => {
+                      const docInfo = getDocumentationStatusInfo(detailsModalVehicle);
+                      const isExpired = docInfo.state === 'expired';
+                      const isPending = docInfo.state === 'pending';
+                      return (
+                        <div className={`p-6 rounded-2xl border-l-4 flex items-start gap-4 shadow-sm h-full ${
+                          isExpired ? 'bg-red-50 border-red-500' : isPending ? 'bg-amber-50 border-amber-500' : 'bg-blue-50 border-blue-500'
+                        }`}>
+                          <div className={`h-12 w-12 rounded-full flex items-center justify-center shrink-0 ${
+                            isExpired ? 'bg-red-100' : isPending ? 'bg-amber-100' : 'bg-blue-100'
+                          }`}>
+                            <span className={`material-symbols-outlined ${
+                              isExpired ? 'text-red-500' : isPending ? 'text-amber-600' : 'text-blue-600'
+                            }`}>
+                              {isExpired ? 'warning' : isPending ? 'pending_actions' : 'verified'}
+                            </span>
+                          </div>
+                          <div>
+                            <h3 className="text-[10px] font-bold text-slate-500 dark:text-slate-500 uppercase tracking-widest mb-1">Status Documentação</h3>
+                            <p className="text-[20px] font-bold mb-1 text-slate-800 dark:text-slate-800">{docInfo.yearLabel}</p>
+                            <p className={`text-sm font-medium ${
+                              isExpired ? 'text-red-600' : isPending ? 'text-amber-700' : 'text-slate-500 dark:text-slate-500 opacity-70'
+                            }`}>
+                              {docInfo.message}
+                            </p>
+                            {docInfo.updatedAtLabel && (
+                              <p className="text-[11px] text-slate-500 mt-1">Verificado em {docInfo.updatedAtLabel}</p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
 
                     {/* Odometer Card */}
                     <div className="bg-white dark:bg-white border border-slate-100 dark:border-slate-100 p-6 rounded-2xl shadow-sm flex flex-col justify-between h-full">
@@ -2829,6 +3110,124 @@ export function Invoices() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Consolidated PDF Export Modal */}
+      {isConsolidatedModalOpen && (
+        <div
+          className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setIsConsolidatedModalOpen(false)}
+        >
+          <div
+            className="bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 border-b border-outline-variant bg-surface-container-low flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="material-symbols-outlined text-primary">picture_as_pdf</span>
+                <h3 className="text-lg font-semibold text-on-surface">
+                  Exportar PDF Consolidado ({selectedInvoices.length} NFs)
+                </h3>
+              </div>
+              <button
+                onClick={() => setIsConsolidatedModalOpen(false)}
+                className="p-1 text-on-surface-variant hover:text-error rounded-lg transition-colors"
+              >
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-sm text-on-surface-variant">
+                Será gerado um único arquivo PDF contendo a folha de resumo consolidado (totais, placas e notas individuais), assinatura digital e todas as DANFEs selecionadas em sequência.
+              </p>
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-on-surface-variant mb-1.5">
+                  Anotações Consolidadas do Lote (Opcional)
+                </label>
+                <textarea
+                  rows={3}
+                  value={consolidatedNotes}
+                  onChange={(e) => setConsolidatedNotes(e.target.value)}
+                  placeholder="Ex: Notas conferidas referentes à manutenção da Obra Sul - Outubro..."
+                  className="w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm text-on-surface outline-none focus:border-primary"
+                />
+              </div>
+            </div>
+            <div className="p-4 bg-surface-container-low border-t border-outline-variant flex justify-end gap-3">
+              <button
+                onClick={() => setIsConsolidatedModalOpen(false)}
+                className="px-4 py-2 border border-outline-variant rounded-xl text-sm font-semibold text-on-surface hover:bg-surface-container transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleConsolidatedPDFExport}
+                disabled={isExporting}
+                className="px-5 py-2 bg-primary text-on-primary rounded-xl text-sm font-semibold hover:opacity-90 disabled:opacity-50 flex items-center gap-2 transition-opacity"
+              >
+                <span className={`material-symbols-outlined text-[18px] ${isExporting ? 'animate-spin' : ''}`}>
+                  {isExporting ? 'progress_activity' : 'download'}
+                </span>
+                {isExporting ? 'Gerando PDF...' : 'Gerar PDF Consolidado'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Notes Modal */}
+      {isBatchNoteModalOpen && (
+        <div
+          className="fixed inset-0 z-[250] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150"
+          onClick={() => setIsBatchNoteModalOpen(false)}
+        >
+          <div
+            className="bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 border-b border-outline-variant bg-surface-container-low flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <span className="material-symbols-outlined text-primary">edit_note</span>
+                <h3 className="text-lg font-semibold text-on-surface">
+                  Anotação em Lote ({selectedInvoices.length} NFs)
+                </h3>
+              </div>
+              <button
+                onClick={() => setIsBatchNoteModalOpen(false)}
+                className="p-1 text-on-surface-variant hover:text-error rounded-lg transition-colors"
+              >
+                <span className="material-symbols-outlined">close</span>
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <p className="text-xs text-on-surface-variant">
+                O texto abaixo será gravado nas anotações de todas as {selectedInvoices.length} notas fiscais selecionadas.
+              </p>
+              <textarea
+                rows={3}
+                value={batchNoteText}
+                onChange={(e) => setBatchNoteText(e.target.value)}
+                placeholder="Digite a observação ou centro de custo..."
+                className="w-full bg-surface-container-low border border-outline-variant rounded-xl p-3 text-sm text-on-surface outline-none focus:border-primary"
+              />
+            </div>
+            <div className="p-4 bg-surface-container-low border-t border-outline-variant flex justify-end gap-3">
+              <button
+                onClick={() => setIsBatchNoteModalOpen(false)}
+                className="px-4 py-2 border border-outline-variant rounded-xl text-sm font-semibold text-on-surface hover:bg-surface-container transition-colors"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={handleBatchNoteSave}
+                disabled={syncing || !batchNoteText.trim()}
+                className="px-5 py-2 bg-primary text-on-primary rounded-xl text-sm font-semibold hover:opacity-90 disabled:opacity-50 transition-opacity"
+              >
+                {syncing ? 'Salvando...' : 'Aplicar Anotação'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

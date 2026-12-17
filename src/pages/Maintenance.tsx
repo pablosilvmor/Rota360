@@ -7,6 +7,8 @@ import { auditDelete } from '../lib/audit';
 import { useLocalStorageState } from '../hooks/useLocalStorageState';
 import { useAuth } from '../contexts/AuthContext';
 import { PrivateValue } from '../contexts/PrivacyContext';
+import { SavedFiltersBar } from '../components/SavedFiltersBar';
+import { useSearchParams } from 'react-router';
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -41,6 +43,19 @@ export function Maintenance() {
   const [vehicles, setVehicles] = useState<any[]>([]);
   const [itemsMap, setItemsMap] = useState<Record<string, any>>({});
   const [statusFilter, setStatusFilter] = useLocalStorageState('maintenance_statusFilter', 'Todos os Status');
+  const [priorityFilter, setPriorityFilter] = useLocalStorageState('maintenance_priorityFilter', 'Todas');
+  const [obraFilter, setObraFilter] = useLocalStorageState('maintenance_obraFilter', 'Todas');
+  const [searchParams] = useSearchParams();
+  const [searchTerm, setSearchTerm] = useLocalStorageState('maintenance_searchTerm', '');
+  const [isAdvancedFiltersOpen, setIsAdvancedFiltersOpen] = useState(false);
+
+  const urlSearch = searchParams.get('search');
+  useEffect(() => {
+    if (urlSearch !== null) {
+      setSearchTerm(urlSearch);
+      if (urlSearch) setIsAdvancedFiltersOpen(true);
+    }
+  }, [urlSearch]);
   const [newOS, setNewOS] = useState({ plate: '', priority: 'Média', description: '', provider: '', title: '', cost: '', obra: '' });
   const [deletingId, setDeletingId] = useState<string | null>(null);
   
@@ -666,7 +681,18 @@ export function Maintenance() {
     setPredictiveResults(results);
   };
 
-  const filteredOsData = osData.filter(os => statusFilter === 'Todos os Status' || os.status === statusFilter);
+  const filteredOsData = osData.filter(os => {
+    const matchesStatus = statusFilter === 'Todos os Status' || os.status === statusFilter;
+    const matchesPriority = priorityFilter === 'Todas' || os.priority === priorityFilter;
+    const matchesObra = obraFilter === 'Todas' || os.obra === obraFilter;
+    const q = searchTerm.trim().toLowerCase();
+    const matchesSearch = !q ||
+      String(os.plate || '').toLowerCase().includes(q) ||
+      String(os.title || '').toLowerCase().includes(q) ||
+      String(os.provider || '').toLowerCase().includes(q) ||
+      String(os.description || '').toLowerCase().includes(q);
+    return matchesStatus && matchesPriority && matchesObra && matchesSearch;
+  });
 
   return (
     <motion.div 
@@ -1120,19 +1146,93 @@ export function Maintenance() {
         {/* Service Orders List (Right Column) */}
         <motion.div className="col-span-12 lg:col-span-8" variants={itemVariants}>
           <div className="bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-sm overflow-hidden flex flex-col h-full">
-            <div className="p-6 border-b border-outline-variant flex justify-between items-center bg-white dark:bg-surface">
-              <h4 className="text-[18px] font-semibold text-primary">Ordens de Serviço (OS)</h4>
-              <div className="flex gap-2">
-                <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="bg-surface-container-low border-none rounded-lg text-sm font-semibold focus:ring-0 px-4 py-2 outline-none">
-                  <option>Todos os Status</option>
-                  <option>Agendado</option>
-                  <option>Em Andamento</option>
-                  <option>Concluído</option>
-                </select>
-                <button className="p-2 border border-outline-variant rounded-lg hover:bg-surface-container-high transition-colors">
-                  <span className="material-symbols-outlined">filter_list</span>
-                </button>
+            <div className="p-6 border-b border-outline-variant bg-white dark:bg-surface space-y-4">
+              <div className="flex flex-wrap justify-between items-center gap-3">
+                <h4 className="text-[18px] font-semibold text-primary">Ordens de Serviço (OS)</h4>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className="bg-surface-container-low border border-outline-variant/50 rounded-lg text-sm font-semibold focus:ring-0 px-4 py-2 outline-none">
+                    <option>Todos os Status</option>
+                    <option>Agendado</option>
+                    <option>Em Andamento</option>
+                    <option>Concluído</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setIsAdvancedFiltersOpen(prev => !prev)}
+                    className={`p-2 border rounded-lg transition-colors flex items-center gap-1.5 text-sm font-semibold ${
+                      isAdvancedFiltersOpen || priorityFilter !== 'Todas' || obraFilter !== 'Todas' || searchTerm
+                        ? 'border-primary bg-primary/10 text-primary'
+                        : 'border-outline-variant hover:bg-surface-container-high text-on-surface-variant'
+                    }`}
+                    title="Filtros avançados"
+                  >
+                    <span className="material-symbols-outlined text-[20px]">filter_list</span>
+                  </button>
+                </div>
               </div>
+
+              {(isAdvancedFiltersOpen || priorityFilter !== 'Todas' || obraFilter !== 'Todas' || searchTerm) && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2">
+                  <div className="relative">
+                    <span className="material-symbols-outlined text-[18px] text-on-surface-variant absolute left-3 top-1/2 -translate-y-1/2">search</span>
+                    <input
+                      type="text"
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      placeholder="Buscar placa, serviço ou oficina..."
+                      className="w-full bg-surface-container-low border border-outline-variant/60 rounded-lg pl-9 pr-3 py-2 text-sm text-on-surface outline-none focus:border-primary"
+                    />
+                  </div>
+                  <select
+                    value={priorityFilter}
+                    onChange={(e) => setPriorityFilter(e.target.value)}
+                    className="bg-surface-container-low border border-outline-variant/60 rounded-lg px-3 py-2 text-sm text-on-surface outline-none focus:border-primary"
+                  >
+                    <option value="Todas">Todas as Prioridades</option>
+                    <option value="Crítica">Crítica</option>
+                    <option value="Alta">Alta</option>
+                    <option value="Média">Média</option>
+                    <option value="Baixa">Baixa</option>
+                  </select>
+                  <select
+                    value={obraFilter}
+                    onChange={(e) => setObraFilter(e.target.value)}
+                    className="bg-surface-container-low border border-outline-variant/60 rounded-lg px-3 py-2 text-sm text-on-surface outline-none focus:border-primary"
+                  >
+                    <option value="Todas">Todas as Obras</option>
+                    {works.map((work) => (
+                      <option key={work.id} value={work.name}>{work.name}</option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <SavedFiltersBar
+                scope="maintenance"
+                currentFilters={{
+                  statusFilter,
+                  priorityFilter,
+                  obraFilter,
+                  searchTerm,
+                }}
+                onApplyFilter={(f) => {
+                  setStatusFilter(f.statusFilter || 'Todos os Status');
+                  setPriorityFilter(f.priorityFilter || 'Todas');
+                  setObraFilter(f.obraFilter || 'Todas');
+                  setSearchTerm(f.searchTerm || '');
+                }}
+                quickSuggestions={[
+                  {
+                    label: 'OS Abertas Críticas/Altas',
+                    filters: { statusFilter: 'Em Andamento', priorityFilter: 'Alta', obraFilter: 'Todas', searchTerm: '' },
+                  },
+                  {
+                    label: 'Agendadas',
+                    filters: { statusFilter: 'Agendado', priorityFilter: 'Todas', obraFilter: 'Todas', searchTerm: '' },
+                  },
+                ]}
+                placeholder="Ex: OS Obra Sul Pendentes"
+              />
             </div>
 
             <div className="overflow-x-auto flex-1 w-full">

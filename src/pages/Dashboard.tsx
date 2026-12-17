@@ -1,8 +1,9 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { useNavigate, Link } from "react-router";
 import { motion, AnimatePresence } from "framer-motion";
 import { db } from "../lib/firebase";
 import { useAuth } from "../contexts/AuthContext";
+import { useData } from "../contexts/DataContext";
 import { PrivateValue } from "../contexts/PrivacyContext";
 import {
   collection,
@@ -27,7 +28,7 @@ import {
 } from "recharts";
 import { MapContainer, TileLayer, Marker, Popup } from 'react-leaflet';
 import L from 'leaflet';
-import { calculateProgress } from "../lib/progressUtils";
+import { calculateProgress, isTimeBasedUnit } from "../lib/progressUtils";
 
 // Custom icons based on status
 const createCustomIcon = (color: string) => L.divIcon({
@@ -82,6 +83,7 @@ let globalDashboardCache: {
 export function Dashboard() {
   const navigate = useNavigate();
   const { cachedVehicles } = useAuth();
+  const { fuelRecords } = useData();
   const [isAlertCenterOpen, setIsAlertCenterOpen] = useState(false);
   const [alerts, setAlerts] = useState<any[]>([]);
   const [vehicleStats, setVehicleStats] = useState({
@@ -331,6 +333,140 @@ export function Dashboard() {
       setLoadingAlerts(false);
     }
   }, [vehicles, allRecords, itemsMap]);
+
+  const predictiveAlerts = useMemo(() => {
+    if (vehicles.length === 0) return [];
+
+    // 1. Compute real km/day per plate from fuelRecords odometer history
+    const recordsByPlate = new Map<string, { ms: number; odo: number }[]>();
+    fuelRecords.forEach((rec: any) => {
+      const plate = String(rec.vehiclePlate || '').toUpperCase().trim();
+      const odo = Number(rec.odometer || 0);
+      if (!plate || odo <= 0) return;
+      let ms = 0;
+      if (rec.date?.toDate) {
+        ms = rec.date.toDate().getTime();
+      } else if (rec.date) {
+        ms = new Date(rec.date).getTime();
+      }
+      if (!ms || Number.isNaN(ms)) return;
+      if (!recordsByPlate.has(plate)) recordsByPlate.set(plate, []);
+      recordsByPlate.get(plate)!.push({ ms, odo });
+    });
+
+    const plateKmPerDay = new Map<string, number>();
+    const validRates: number[] = [];
+
+    recordsByPlate.forEach((entries, plate) => {
+      if (entries.length < 2) return;
+      entries.sort((a, b) => a.ms - b.ms);
+      const first = entries[0];
+      const last = entries[entries.length - 1];
+      const daysDiff = (last.ms - first.ms) / (1000 * 3600 * 24);
+      const kmDiff = last.odo - first.odo;
+      if (daysDiff >= 1 && kmDiff > 0) {
+        const rate = Math.min(1500, Math.max(5, kmDiff / daysDiff));
+        plateKmPerDay.set(plate, rate);
+        validRates.push(rate);
+      }
+    });
+
+    const fleetAvgKmPerDay =
+      validRates.length > 0
+        ? validRates.reduce((acc, r) => acc + r, 0) / validRates.length
+        : 100;
+
+    // 2. Build vehicle lookup & find soonest upcoming revision per vehicle
+    const vehicleLookup = new Map<string, any>();
+    vehicles.forEach((v) => {
+      vehicleLookup.set(v.id, v);
+      if (v.plate) vehicleLookup.set(String(v.plate).toUpperCase().trim(), v);
+    });
+
+    const bestByVehicle = new Map<string, any>();
+
+    allRecords.forEach((record) => {
+      const pathParts = String(record.path || '').split('/');
+      const vehicle = pathParts.reduce(
+        (found: any, part: string) => found || vehicleLookup.get(part) || vehicleLookup.get(part.toUpperCase()),
+        null
+      );
+      const item = itemsMap[record.itemId];
+      if (!vehicle || !item) return;
+
+      const currentVehicleKM = Number(vehicle.currentKM || vehicle.odometer || 0);
+      const { remainingNumber, isOutdated } = calculateProgress(item, record, currentVehicleKM);
+      if (isOutdated || remainingNumber <= 0) return;
+
+      const plateKey = String(vehicle.plate || '').toUpperCase().trim();
+      const realRate = plateKmPerDay.get(plateKey);
+      const isTime = isTimeBasedUnit(item.unit);
+
+      let estimatedDays = 0;
+      let dailyRate = 0;
+      let isRealTelemetry = false;
+
+      if (isTime) {
+        estimatedDays = Math.max(1, Math.round(remainingNumber));
+      } else {
+        dailyRate = realRate || fleetAvgKmPerDay;
+        isRealTelemetry = Boolean(realRate);
+        estimatedDays = Math.max(1, Math.round(remainingNumber / dailyRate));
+      }
+
+      if (estimatedDays > 90) return;
+
+      const estimatedDate = new Date(Date.now() + estimatedDays * 24 * 3600 * 1000);
+      const existing = bestByVehicle.get(vehicle.id);
+      if (!existing || estimatedDays < existing.estimatedDays) {
+        bestByVehicle.set(vehicle.id, {
+          vehicleId: vehicle.id,
+          vehiclePlate: vehicle.plate,
+          vehicleModel: `${vehicle.brand || ''} ${vehicle.model || ''}`.trim(),
+          itemName: item.name,
+          remainingNumber,
+          isTime,
+          dailyRate,
+          isRealTelemetry,
+          estimatedDays,
+          estimatedDateLabel: estimatedDate.toLocaleDateString('pt-BR'),
+        });
+      }
+    });
+
+    // Fallback: vehicles with nextServiceKm configured that didn't match an inspection record
+    vehicles.forEach((v) => {
+      if (bestByVehicle.has(v.id)) return;
+      const currentKM = Number(v.currentKM || v.odometer || 0);
+      const nextKM = Number(v.nextServiceKm || 0);
+      if (nextKM > currentKM && currentKM > 0) {
+        const remainingKM = nextKM - currentKM;
+        const plateKey = String(v.plate || '').toUpperCase().trim();
+        const realRate = plateKmPerDay.get(plateKey);
+        const dailyRate = realRate || fleetAvgKmPerDay;
+        const estimatedDays = Math.max(1, Math.round(remainingKM / dailyRate));
+        if (estimatedDays <= 90) {
+          const estimatedDate = new Date(Date.now() + estimatedDays * 24 * 3600 * 1000);
+          bestByVehicle.set(v.id, {
+            vehicleId: v.id,
+            vehiclePlate: v.plate,
+            vehicleModel: `${v.brand || ''} ${v.model || ''}`.trim(),
+            itemName: 'Revisão Programada',
+            remainingNumber: remainingKM,
+            isTime: false,
+            dailyRate,
+            isRealTelemetry: Boolean(realRate),
+            estimatedDays,
+            estimatedDateLabel: estimatedDate.toLocaleDateString('pt-BR'),
+          });
+        }
+      }
+    });
+
+    return Array.from(bestByVehicle.values())
+      .sort((a, b) => a.estimatedDays - b.estimatedDays)
+      .slice(0, 6);
+  }, [vehicles, allRecords, itemsMap, fuelRecords]);
 
   console.log("Rendering Dashboard. Vehicles count:", vehicles.length);
 
@@ -770,6 +906,87 @@ export function Dashboard() {
           >
             Ver Central de Alertas
           </button>
+        </div>
+      </motion.div>
+
+      {/* Card Preditivo de Manutenção */}
+      <motion.div className="mb-6" variants={itemVariants}>
+        <div className="bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-sm overflow-hidden">
+          <div className="p-6 border-b border-outline-variant flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                <span className="material-symbols-outlined text-[22px]">schedule</span>
+              </div>
+              <div>
+                <h3 className="text-[18px] font-semibold text-on-surface">
+                  Alertas Preditivos de Revisão
+                </h3>
+                <p className="text-xs text-on-surface-variant">
+                  Previsão calculada pela média de uso diário (km/dia) registrada nos abastecimentos e inspeções.
+                </p>
+              </div>
+            </div>
+            <Link
+              to="/inspections"
+              className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
+            >
+              Abrir Inspeções
+              <span className="material-symbols-outlined text-[16px]">arrow_forward</span>
+            </Link>
+          </div>
+
+          {predictiveAlerts.length === 0 ? (
+            <div className="p-8 text-center text-sm text-on-surface-variant">
+              Nenhuma revisão prevista para os próximos 90 dias com base no ritmo atual da frota.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 divide-y md:divide-y-0 md:gap-px bg-outline-variant/20">
+              {predictiveAlerts.map((item) => {
+                const urgencyClass =
+                  item.estimatedDays <= 7
+                    ? 'text-error bg-error-container/60'
+                    : item.estimatedDays <= 21
+                    ? 'text-amber-700 dark:text-amber-300 bg-amber-500/15'
+                    : 'text-primary bg-primary/10';
+
+                return (
+                  <div
+                    key={`${item.vehicleId}-${item.itemName}`}
+                    onClick={() => navigate(`/inspections/${item.vehicleId}`)}
+                    className="p-5 bg-surface-container-lowest hover:bg-surface-container-low transition-colors cursor-pointer flex flex-col justify-between gap-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-on-surface truncate">
+                          <PrivateValue value={item.vehiclePlate} />
+                        </p>
+                        <p className="text-xs text-on-surface-variant truncate">
+                          {item.vehicleModel || 'Veículo da frota'}
+                        </p>
+                      </div>
+                      <span className={`px-2.5 py-1 rounded-lg text-xs font-bold shrink-0 tabular-nums ${urgencyClass}`}>
+                        Faltam ~{item.estimatedDays} {item.estimatedDays === 1 ? 'dia' : 'dias'}
+                      </span>
+                    </div>
+
+                    <div className="pt-2 border-t border-outline-variant/30 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-on-surface truncate">{item.itemName}</p>
+                        <p className="text-on-surface-variant tabular-nums">
+                          {item.isTime
+                            ? `Previsão em ${item.estimatedDateLabel}`
+                            : `Restam ${Math.round(item.remainingNumber).toLocaleString('pt-BR')} km · ${Math.round(item.dailyRate)} km/dia${item.isRealTelemetry ? '' : ' (est.)'}`}
+                        </p>
+                      </div>
+                      <span className="text-[11px] font-medium text-on-surface-variant shrink-0 tabular-nums">
+                        {item.estimatedDateLabel}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </motion.div>
 

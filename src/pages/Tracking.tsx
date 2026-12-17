@@ -5,6 +5,7 @@ import { useState, useEffect } from 'react';
 import { db, OperationType, handleFirestoreError } from '../lib/firebase';
 import { collection, onSnapshot, query, orderBy, getDocs } from 'firebase/firestore';
 import { PrivateValue } from '../contexts/PrivacyContext';
+import { useSearchParams } from 'react-router';
 
 // Custom icons based on status
 const createCustomIcon = (color: string) => L.divIcon({
@@ -40,10 +41,18 @@ const BASE_LAT = -19.9167;
 const BASE_LNG = -43.9345;
 
 export function Tracking() {
-  const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string | null>(searchParams.get('vehicleId'));
   const [vehicles, setVehicles] = useState<any[]>([]);
   const [drivers, setDrivers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const urlVehicleId = searchParams.get('vehicleId');
+  useEffect(() => {
+    if (urlVehicleId) {
+      setSelectedVehicleId(urlVehicleId);
+    }
+  }, [urlVehicleId]);
 
   useEffect(() => {
     let isMounted = true;

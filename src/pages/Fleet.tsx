@@ -11,6 +11,9 @@ import { auditDelete } from '../lib/audit';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { useLocalStorageState } from '../hooks/useLocalStorageState';
 import { PrivateValue } from '../contexts/PrivacyContext';
+import { SavedFiltersBar } from '../components/SavedFiltersBar';
+import { BulkDocumentationModal } from '../components/BulkDocumentationModal';
+import { getDocumentationStatusInfo } from '../lib/documentationStatus';
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -49,14 +52,24 @@ export function Fleet() {
   const [filterWork, setFilterWork] = useLocalStorageState<string[]>('fleet_filterWorkArr', []);
   const [filterStatus, setFilterStatus] = useLocalStorageState<string[]>('fleet_filterStatusArr', []);
   const [viewMode, setViewMode] = useLocalStorageState<'grid' | 'list'>('fleet_viewMode', 'grid');
+  const [isBulkDocModalOpen, setIsBulkDocModalOpen] = useState(false);
 
   const [sortField, setSortField] = useLocalStorageState<string>('fleet_sortField', '');
   const [sortOrder, setSortOrder] = useLocalStorageState<'asc' | 'desc'>('fleet_sortOrder', 'asc');
+  const docAlertCount = vehicles.filter(v => getDocumentationStatusInfo(v).state !== 'valid').length;
+  const canManageDocs = isAdmin || userData?.role === 'gestor';
 
   const editingVehicle = vehicles.find(v => v.id === editingVehicleId) || null;
   const selectedVehicle = vehicles.find(v => v.id === selectedVehicleId) || null;
   const assignedDrivers = drivers.filter(d => Array.isArray(d.vehicleAssigned) ? d.vehicleAssigned.includes(selectedVehicle?.plate) : d.vehicleAssigned === selectedVehicle?.plate);
   const assignedDriver = assignedDrivers[0] || null; // For backward compatibility with VehicleDetails if it only takes one
+
+  const urlSearch = searchParams.get('search');
+  useEffect(() => {
+    if (urlSearch !== null) {
+      setSearchTerm(urlSearch);
+    }
+  }, [urlSearch]);
 
   useEffect(() => {
     // Listen to vehicles
@@ -211,12 +224,33 @@ export function Fleet() {
         onCancel={() => setVehicleToDelete(null)}
         confirmLabel="Excluir"
       />
+      <BulkDocumentationModal
+        isOpen={isBulkDocModalOpen}
+        onClose={() => setIsBulkDocModalOpen(false)}
+        vehicles={vehicles}
+        works={works}
+      />
       <motion.div className="flex flex-col md:flex-row md:items-end justify-between mb-8 gap-4" variants={itemVariants}>
         <div>
           <h2 className="text-[32px] font-semibold text-primary mb-2">Inventário da Frota</h2>
           <p className="text-base text-on-surface-variant">Supervisione e gerencie seus ativos operacionais com inteligência de precisão.</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {canManageDocs && (
+            <button
+              onClick={() => setIsBulkDocModalOpen(true)}
+              className="px-4 py-2.5 bg-surface-container-lowest border border-outline-variant text-on-surface rounded-lg hover:bg-surface-container transition-all active:scale-95 flex items-center gap-2 shadow-sm font-semibold text-sm"
+              title="Atualizar Exercício e Status de Documentação em Massa"
+            >
+              <span className="material-symbols-outlined text-[20px] text-primary">verified_user</span>
+              <span>Atualizar Documentação</span>
+              {docAlertCount > 0 && (
+                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 tabular-nums">
+                  {docAlertCount}
+                </span>
+              )}
+            </button>
+          )}
           {isAdmin && (
             <button onClick={() => setSearchParams({ add: 'true' })} className="px-5 py-2.5 bg-primary text-on-primary rounded-lg hover:opacity-90 transition-all active:scale-95 flex items-center gap-2 shadow-lg font-semibold text-sm">
               <span className="material-symbols-outlined text-[20px]">add</span>
@@ -316,6 +350,38 @@ export function Fleet() {
           )}
         </div>
         
+        {/* Filtros Salvos por Usuário */}
+        <div className="w-full">
+          <SavedFiltersBar
+            scope="fleet"
+            currentFilters={{
+              searchTerm,
+              filterWork,
+              filterStatus,
+              sortField,
+              sortOrder,
+            }}
+            onApplyFilter={(f) => {
+              setSearchTerm(f.searchTerm || '');
+              setFilterWork(Array.isArray(f.filterWork) ? f.filterWork : []);
+              setFilterStatus(Array.isArray(f.filterStatus) ? f.filterStatus : []);
+              setSortField(f.sortField || '');
+              setSortOrder(f.sortOrder === 'desc' ? 'desc' : 'asc');
+            }}
+            quickSuggestions={[
+              {
+                label: 'Apenas Ativos',
+                filters: { searchTerm: '', filterWork: [], filterStatus: ['Ativo'], sortField: 'plate', sortOrder: 'asc' },
+              },
+              {
+                label: 'Em Manutenção',
+                filters: { searchTerm: '', filterWork: [], filterStatus: ['Em Manutenção'], sortField: 'plate', sortOrder: 'asc' },
+              },
+            ]}
+            placeholder="Ex: Veículos da Obra X"
+          />
+        </div>
+
         {/* Contadores por Centro de Custo */}
         <div className="w-full mt-4 pt-4 border-t border-outline-variant/30 flex flex-wrap gap-2">
             {Object.entries(

@@ -3,6 +3,7 @@ import { collection, query, onSnapshot, doc, deleteDoc, writeBatch } from 'fireb
 import { auditDelete } from '../lib/audit';
 import { db, handleFirestoreError, OperationType, auth } from '../lib/firebase';
 import { useAuth } from '../contexts/AuthContext';
+import { useSearchParams } from 'react-router';
 
 interface Work {
   id: string;
@@ -12,12 +13,21 @@ interface Work {
 
 export function Works() {
   const { userData } = useAuth();
+  const [searchParams] = useSearchParams();
+  const [searchTerm, setSearchTerm] = useState(searchParams.get('search') || '');
   const [works, setWorks] = useState<Work[]>([]);
   const [loading, setLoading] = useState(true);
   const [showImport, setShowImport] = useState(false);
   const [importText, setImportText] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const urlSearch = searchParams.get('search');
+  useEffect(() => {
+    if (urlSearch !== null) {
+      setSearchTerm(urlSearch);
+    }
+  }, [urlSearch]);
 
   useEffect(() => {
     // Listen to works
@@ -133,16 +143,37 @@ export function Works() {
         )}
 
         <div className="bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-outline-variant bg-surface-container-low/50">
+          <div className="p-4 border-b border-outline-variant bg-surface-container-low/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h3 className="font-bold text-on-surface text-sm uppercase tracking-wider">Obras Cadastradas</h3>
+            <div className="relative w-full sm:w-64">
+              <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-[18px]">search</span>
+              <input
+                type="text"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                placeholder="Filtrar obra..."
+                className="w-full bg-surface border border-outline-variant rounded-xl pl-9 pr-8 py-1.5 text-sm text-on-surface outline-none focus:border-primary"
+              />
+              {searchTerm && (
+                <button
+                  onClick={() => setSearchTerm('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface"
+                >
+                  <span className="material-symbols-outlined text-[16px]">close</span>
+                </button>
+              )}
+            </div>
           </div>
           <div className="divide-y divide-outline-variant">
             {loading ? (
               <div className="p-8 text-center text-on-surface-variant">Carregando obras...</div>
-            ) : works.length === 0 ? (
-              <div className="p-8 text-center text-on-surface-variant">Nenhuma obra cadastrada.</div>
-            ) : (
-              works.map(work => (
+            ) : (() => {
+              const q = searchTerm.trim().toLowerCase();
+              const filteredWorks = !q ? works : works.filter(w => (w.name || '').toLowerCase().includes(q));
+              if (filteredWorks.length === 0) {
+                return <div className="p-8 text-center text-on-surface-variant">Nenhuma obra encontrada.</div>;
+              }
+              return filteredWorks.map(work => (
                 <div key={work.id} className="p-4 flex justify-between items-center hover:bg-surface-container-low/20 transition-colors">
                   <span className="font-semibold text-on-surface">{work.name}</span>
                   <div className="flex items-center gap-2">
@@ -172,8 +203,8 @@ export function Works() {
                     )}
                   </div>
                 </div>
-              ))
-            )}
+              ));
+            })()}
           </div>
         </div>
       </div>

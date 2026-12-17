@@ -3,7 +3,7 @@ import { collection, getDocs, query, orderBy, doc, updateDoc, deleteDoc, getDoc,
 import { db } from "../lib/firebase";
 import { logAudit, auditDelete } from "../lib/audit";
 import { ConfirmModal } from "../components/ConfirmModal";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { usePrivacy } from "../contexts/PrivacyContext";
 import { toBlob } from 'html-to-image';
 import { motion, AnimatePresence } from "framer-motion";
@@ -11,6 +11,8 @@ import { motion, AnimatePresence } from "framer-motion";
 export function AutoAlertaAdmin() {
   const { isPrivacyMode } = usePrivacy();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const [searchTerm, setSearchTerm] = useState(searchParams.get("search") || "");
   const [alertas, setAlertas] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedAlerta, setSelectedAlerta] = useState<any | null>(null);
@@ -18,6 +20,13 @@ export function AutoAlertaAdmin() {
   const [driverInfo, setDriverInfo] = useState<any>(null);
   const [alertaToDelete, setAlertaToDelete] = useState<string | null>(null);
   const [customAlert, setCustomAlert] = useState<{ message: string; title?: string; type?: 'error' | 'success' | 'info'; onConfirm?: () => void; isConfirm?: boolean } | null>(null);
+
+  const urlSearch = searchParams.get("search");
+  useEffect(() => {
+    if (urlSearch !== null) {
+      setSearchTerm(urlSearch);
+    }
+  }, [urlSearch]);
 
   useEffect(() => {
     const q = query(collection(db, "auto_alertas"), orderBy("createdAt", "desc"));
@@ -392,10 +401,28 @@ export function AutoAlertaAdmin() {
         onConfirm={handleDelete}
         onCancel={() => setAlertaToDelete(null)}
       />
-      <div className="flex justify-between items-end">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h2 className="text-[32px] font-bold text-on-surface tracking-tight mb-2">Gestão de AutoAlertas</h2>
           <p className="text-on-surface-variant font-medium">Caixa de entrada de alertas de problemas reportados pelos operadores.</p>
+        </div>
+        <div className="relative w-full sm:w-72">
+          <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant text-[20px]">search</span>
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Filtrar por placa, motorista..."
+            className="w-full bg-surface-container-lowest border border-outline-variant rounded-xl pl-10 pr-8 py-2 text-sm text-on-surface outline-none focus:border-primary"
+          />
+          {searchTerm && (
+            <button
+              onClick={() => setSearchTerm("")}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-on-surface-variant hover:text-on-surface"
+            >
+              <span className="material-symbols-outlined text-[16px]">close</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -416,14 +443,24 @@ export function AutoAlertaAdmin() {
               </tr>
             </thead>
             <tbody className="divide-y divide-outline-variant">
-              {alertas.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="p-12 text-center text-on-surface-variant">
-                    Nenhum alerta pendente no momento.
-                  </td>
-                </tr>
-              ) : (
-                alertas.map(alerta => (
+              {(() => {
+                const q = searchTerm.trim().toLowerCase();
+                const filteredAlertas = !q ? alertas : alertas.filter(a =>
+                  String(a.plate || '').toLowerCase().includes(q) ||
+                  String(a.driverName || '').toLowerCase().includes(q) ||
+                  String(a.number || '').toLowerCase().includes(q) ||
+                  String(a.observation || '').toLowerCase().includes(q)
+                );
+                if (filteredAlertas.length === 0) {
+                  return (
+                    <tr>
+                      <td colSpan={6} className="p-12 text-center text-on-surface-variant">
+                        Nenhum alerta encontrado.
+                      </td>
+                    </tr>
+                  );
+                }
+                return filteredAlertas.map(alerta => (
                   <tr key={alerta.id} className="hover:bg-surface-container-low/50 transition-colors">
                     <td className="p-4 text-sm font-mono font-bold text-primary">{alerta.number}</td>
                     <td className="p-4 text-sm font-medium text-on-surface">{new Date(alerta.createdAt).toLocaleDateString('pt-BR')}</td>
@@ -457,8 +494,8 @@ export function AutoAlertaAdmin() {
                       </div>
                     </td>
                   </tr>
-                ))
-              )}
+                ));
+              })()}
             </tbody>
             </table>
           </div>

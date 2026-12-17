@@ -12,6 +12,7 @@ import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { createSignature } from '../utils/pdfSignature';
 import { useDraggableScroll } from '../hooks/useDraggableScroll';
+import { useSearchParams } from 'react-router';
 
 const containerVariants = {
   hidden: { opacity: 0 },
@@ -33,9 +34,17 @@ export function Fuel() {
   } = useData();
   const [works, setWorks] = useState<any[]>([]);
   const [filterWork, setFilterWork] = useLocalStorageState('fuel_filterWork', 'Todas as Obras');
-  const [searchTerm, setSearchTerm] = useState('');
+  const [searchParams] = useSearchParams();
+  const [searchTerm, setSearchTerm] = useState(searchParams.get('search') || '');
   const [filterMonth, setFilterMonth] = useLocalStorageState('fuel_filterMonth', 'Todos');
   const [filterYear, setFilterYear] = useLocalStorageState('fuel_filterYear', 'Todos');
+
+  const urlSearch = searchParams.get('search');
+  useEffect(() => {
+    if (urlSearch !== null) {
+      setSearchTerm(urlSearch);
+    }
+  }, [urlSearch]);
   
   const { scrollRef, isDragging: isPreviewDragging, events } = useDraggableScroll<HTMLDivElement>();
   

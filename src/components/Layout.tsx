@@ -8,6 +8,7 @@ import { ConfirmModal } from "./ConfirmModal";
 import { KmSyncService } from "./KmSyncService";
 import { InvoiceSyncService } from "./InvoiceSyncService";
 import { HelpModal } from "./HelpModal";
+import { GlobalSearchModal } from "./GlobalSearchModal";
 import { motion, AnimatePresence } from "framer-motion";
 import { 
   collection, 
@@ -34,11 +35,9 @@ export function Layout({ children }: LayoutProps) {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
-  const [isRegistrationModalOpen, setIsRegistrationModalOpen] = useState(false);
   const [isHelpOpen, setIsHelpOpen] = useState(false);
+  const [isGlobalSearchOpen, setIsGlobalSearchOpen] = useState(false);
   const [showNotImplemented, setShowNotImplemented] = useState(false);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [uploadSuccess, setUploadSuccess] = useState(false);
   const [showBackToTop, setShowBackToTop] = useState(false);
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
@@ -101,9 +100,18 @@ export function Layout({ children }: LayoutProps) {
       console.error("Error fetching notifications:", error);
     });
 
+    const handleGlobalSearchShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setIsGlobalSearchOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleGlobalSearchShortcut);
+
     return () => {
       window.removeEventListener("scroll", handleScroll);
       document.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("keydown", handleGlobalSearchShortcut);
       unsubscribeAlerts();
     };
   }, []);
@@ -131,28 +139,6 @@ export function Layout({ children }: LayoutProps) {
       navigate("/login");
     } catch (error) {
       console.error("Failed to log out", error);
-    }
-  };
-
-  const handleDownloadTemplate = () => {
-    const csvContent = "data:text/csv;charset=utf-8,Tipo,Identificador,Nome\n";
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", "template_cadastro_massa.csv");
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-  };
-
-  const handleFileUpload = () => {
-    if (selectedFile) {
-      setUploadSuccess(true);
-      setTimeout(() => {
-        setUploadSuccess(false);
-        setSelectedFile(null);
-        setIsRegistrationModalOpen(false);
-      }, 2000);
     }
   };
 
@@ -255,14 +241,22 @@ export function Layout({ children }: LayoutProps) {
             BEMON ENGENHARIA E MONTAGENS LTDA.
           </p>
 
-          <div className="w-full mt-6 space-y-4 border-t border-b border-white/10 py-6">
+          <div className="w-full mt-6 space-y-3 border-t border-b border-white/10 py-5">
             <button
-              onClick={() => setIsRegistrationModalOpen(true)}
-              className="w-full bg-primary text-on-primary px-4 py-2.5 rounded-lg text-sm font-bold shadow-lg shadow-primary/20 flex items-center justify-center gap-2 active:scale-95 transition-transform"
-              title="Novo Registro"
+              onClick={() => {
+                setIsSidebarOpen(false);
+                setIsGlobalSearchOpen(true);
+              }}
+              className="w-full bg-white/10 hover:bg-white/15 text-on-primary-container hover:text-white px-3 py-2 rounded-lg text-xs font-medium border border-white/10 flex items-center justify-between gap-2 transition-colors"
+              title="Busca Global Rápida (Ctrl+K)"
             >
-              <span className="material-symbols-outlined text-[18px]">add</span>
-              <span>Novo Registro</span>
+              <span className="flex items-center gap-2 truncate">
+                <span className="material-symbols-outlined text-[16px]">search</span>
+                <span className="truncate">Busca Rápida...</span>
+              </span>
+              <kbd className="px-1.5 py-0.5 text-[10px] font-semibold bg-black/25 rounded border border-white/15 shrink-0">
+                Ctrl+K
+              </kbd>
             </button>
             <div className="flex justify-center items-center gap-4 mt-2">
               <div className="relative" ref={notificationsRef}>
@@ -712,7 +706,13 @@ export function Layout({ children }: LayoutProps) {
               className="h-8 max-h-9 w-auto object-contain"
             />
           </div>
-          <div className="w-10"></div>
+          <button
+            onClick={() => setIsGlobalSearchOpen(true)}
+            className="p-2 hover:bg-surface-container rounded-lg text-on-surface"
+            title="Busca Rápida (Ctrl+K)"
+          >
+            <span className="material-symbols-outlined">search</span>
+          </button>
         </header>
 
         {/* Content Canvas */}
@@ -750,107 +750,12 @@ export function Layout({ children }: LayoutProps) {
         </div>
       </main>
 
-      {/* Central de Cadastros / Mass Registration Modal */}
-      {isRegistrationModalOpen && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden animate-in zoom-in-95 duration-200 flex flex-col max-h-[85vh]">
-            <div className="p-6 border-b border-outline-variant flex justify-between items-center bg-surface-container-low">
-              <h3 className="text-xl font-semibold text-on-surface flex items-center gap-2">
-                <span className="material-symbols-outlined text-primary">
-                  data_object
-                </span>
-                Central de Cadastros
-              </h3>
-              <button
-                onClick={() => setIsRegistrationModalOpen(false)}
-                className="text-on-surface-variant hover:text-error transition-colors"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
-            <div className="p-6 overflow-y-auto space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div
-                  onClick={() => {
-                    setIsRegistrationModalOpen(false);
-                    navigate("/fleet");
-                  }}
-                  className="border border-outline-variant rounded-xl p-4 hover:bg-surface-container-low transition-colors cursor-pointer group"
-                >
-                  <div className="flex justify-between items-start mb-2">
-                    <span className="material-symbols-outlined text-primary text-[28px]">
-                      local_shipping
-                    </span>
-                    <span className="material-symbols-outlined justify-self-end text-on-surface-variant group-hover:text-primary">
-                      arrow_forward
-                    </span>
-                  </div>
-                  <h4 className="font-semibold text-on-surface">Veículos</h4>
-                  <p className="text-xs text-on-surface-variant mt-1">
-                    Frota própria e agregados.
-                  </p>
-                </div>
-                <div
-                  onClick={() => {
-                    setIsRegistrationModalOpen(false);
-                    navigate("/drivers");
-                  }}
-                  className="border border-outline-variant rounded-xl p-4 hover:bg-surface-container-low transition-colors cursor-pointer group"
-                >
-                  <div className="flex justify-between items-start mb-2">
-                    <span className="material-symbols-outlined text-primary text-[28px]">
-                      group
-                    </span>
-                    <span className="material-symbols-outlined justify-self-end text-on-surface-variant group-hover:text-primary">
-                      arrow_forward
-                    </span>
-                  </div>
-                  <h4 className="font-semibold text-on-surface">Motoristas</h4>
-                  <p className="text-xs text-on-surface-variant mt-1">
-                    Ativos e inativos.
-                  </p>
-                </div>
-                <div
-                  onClick={() => {
-                    setIsRegistrationModalOpen(false);
-                    navigate("/works");
-                  }}
-                  className="border border-outline-variant rounded-xl p-4 hover:bg-surface-container-low transition-colors cursor-pointer group"
-                >
-                  <div className="flex justify-between items-start mb-2">
-                    <span className="material-symbols-outlined text-primary text-[28px]">
-                      architecture
-                    </span>
-                    <span className="material-symbols-outlined justify-self-end text-on-surface-variant group-hover:text-primary">
-                      arrow_forward
-                    </span>
-                  </div>
-                  <h4 className="font-semibold text-on-surface">
-                    Obras (Geral)
-                  </h4>
-                  <p className="text-xs text-on-surface-variant mt-1">
-                    Locais de destino de operação.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="p-6 bg-surface-container-low border-t border-outline-variant flex justify-end items-center gap-4">
-              <button
-                onClick={() => {
-                  setIsRegistrationModalOpen(false);
-                  setSelectedFile(null);
-                }}
-                className="px-6 py-2 border border-outline-variant bg-transparent rounded-lg font-semibold hover:bg-surface-container transition-colors"
-              >
-                Fechar
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
       <HelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
+      <GlobalSearchModal
+        isOpen={isGlobalSearchOpen}
+        onClose={() => setIsGlobalSearchOpen(false)}
+        onNavigate={(path) => navigate(path)}
+      />
 
       {/* Logout Confirmation Modal */}
       {isLogoutModalOpen && (

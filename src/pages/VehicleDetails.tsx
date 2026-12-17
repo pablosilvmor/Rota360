@@ -5,6 +5,7 @@ import { db, OperationType, handleFirestoreError } from '../lib/firebase';
 import { doc, updateDoc } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import { PrivateValue, usePrivacy } from '../contexts/PrivacyContext';
+import { getDocumentationStatusInfo } from '../lib/documentationStatus';
 
 interface VehicleDetailsProps {
   vehicle: any;
@@ -228,27 +229,69 @@ export function VehicleDetails({ vehicle, assignedDrivers, allDrivers, works, on
 
         <div className="col-span-12 lg:col-span-4 flex flex-col gap-6">
           {/* Status Alert */}
-          <div className={`p-6 rounded-2xl flex items-center gap-6 flex-1 shadow-sm ${vehicle.exerciceStatus === 'Vencido' ? 'bg-error-container/20 border-error/50 border dark:glass-panel dark:border-red-500/30 dark:shadow-[0_0_15px_rgba(239,68,68,0.1)]' : 'bg-surface-container-lowest border-outline-variant border dark:glass-panel dark:border-blue-500/20 dark:hover:shadow-[0_0_15px_rgba(59,130,246,0.15)] transition-shadow'}`}>
-            <div className={`h-16 w-16 rounded-full flex items-center justify-center shrink-0 border-2 ${vehicle.exerciceStatus === 'Vencido' ? 'border-error/20 bg-error-container dark:bg-error/10 dark:border-red-500/30' : 'border-primary/20 bg-primary-container/50 dark:bg-primary/10 dark:border-blue-500/30'}`}>
-              <div className={`h-12 w-12 rounded-full flex items-center justify-center ${vehicle.exerciceStatus === 'Vencido' ? 'bg-error/20' : 'bg-primary/20 dark:bg-emerald-500/20 dark:shadow-[0_0_15px_rgba(16,185,129,0.4)]'}`}>
-                <span className={`material-symbols-outlined text-[28px] ${vehicle.exerciceStatus === 'Vencido' ? 'text-error dark:text-red-400' : 'text-primary dark:text-emerald-400'}`}>
-                  {vehicle.exerciceStatus === 'Vencido' ? 'warning' : 'verified'}
-                </span>
+          {(() => {
+            const docInfo = getDocumentationStatusInfo(vehicle);
+            const isExpired = docInfo.state === 'expired';
+            const isPending = docInfo.state === 'pending';
+            return (
+              <div className={`p-6 rounded-2xl flex items-center gap-6 flex-1 shadow-sm ${
+                isExpired
+                  ? 'bg-error-container/20 border-error/50 border dark:glass-panel dark:border-red-500/30 dark:shadow-[0_0_15px_rgba(239,68,68,0.1)]'
+                  : isPending
+                    ? 'bg-amber-50/70 border-amber-400/60 border dark:glass-panel dark:border-amber-500/30'
+                    : 'bg-surface-container-lowest border-outline-variant border dark:glass-panel dark:border-blue-500/20 dark:hover:shadow-[0_0_15px_rgba(59,130,246,0.15)] transition-shadow'
+              }`}>
+                <div className={`h-16 w-16 rounded-full flex items-center justify-center shrink-0 border-2 ${
+                  isExpired
+                    ? 'border-error/20 bg-error-container dark:bg-error/10 dark:border-red-500/30'
+                    : isPending
+                      ? 'border-amber-400/30 bg-amber-100/70 dark:bg-amber-500/10 dark:border-amber-500/30'
+                      : 'border-primary/20 bg-primary-container/50 dark:bg-primary/10 dark:border-blue-500/30'
+                }`}>
+                  <div className={`h-12 w-12 rounded-full flex items-center justify-center ${
+                    isExpired
+                      ? 'bg-error/20'
+                      : isPending
+                        ? 'bg-amber-500/20'
+                        : 'bg-primary/20 dark:bg-emerald-500/20 dark:shadow-[0_0_15px_rgba(16,185,129,0.4)]'
+                  }`}>
+                    <span className={`material-symbols-outlined text-[28px] ${
+                      isExpired
+                        ? 'text-error dark:text-red-400'
+                        : isPending
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'text-primary dark:text-emerald-400'
+                    }`}>
+                      {isExpired ? 'warning' : isPending ? 'pending_actions' : 'verified'}
+                    </span>
+                  </div>
+                </div>
+                <div>
+                  <h3 className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-1">Status Documentação</h3>
+                  <p className="text-[20px] font-bold mb-1 text-on-surface">{docInfo.yearLabel}</p>
+                  <p className={`text-sm font-medium ${
+                    isExpired
+                      ? 'text-error dark:text-red-400'
+                      : isPending
+                        ? 'text-amber-700 dark:text-amber-300'
+                        : 'text-on-surface-variant'
+                  }`}>
+                    {docInfo.message}
+                  </p>
+                  {docInfo.updatedAtLabel && (
+                    <p className="text-[11px] text-on-surface-variant/80 mt-1">
+                      Verificado em {docInfo.updatedAtLabel}{docInfo.notes ? ` · ${docInfo.notes}` : ''}
+                    </p>
+                  )}
+                  {isExpired && (
+                    <button className="mt-4 text-primary dark:text-blue-400 font-bold text-sm flex items-center gap-2 hover:translate-x-1 transition-transform">
+                      Emitir Guia <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-            <div>
-              <h3 className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-1">Status Documentação</h3>
-              <p className="text-[20px] font-bold mb-1 text-on-surface">Exercício {vehicle.exerciceYear}</p>
-              <p className={`text-sm font-medium ${vehicle.exerciceStatus === 'Vencido' ? 'text-error dark:text-red-400' : 'text-on-surface-variant'}`}>
-                {vehicle.exerciceStatus === 'Vencido' ? 'O licenciamento deste veículo está atrasado.' : 'Documentação em dia e verificada.'}
-              </p>
-              {vehicle.exerciceStatus === 'Vencido' && (
-                <button className="mt-4 text-primary dark:text-blue-400 font-bold text-sm flex items-center gap-2 hover:translate-x-1 transition-transform">
-                  Emitir Guia <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
-                </button>
-              )}
-            </div>
-          </div>
+            );
+          })()}
 
           {/* Odômetro */}
           <div className="bg-surface-container-lowest border border-outline-variant p-6 rounded-2xl shadow-sm flex flex-col justify-between flex-1 dark:glass-panel dark:border-blue-500/20 dark:hover:shadow-[0_0_15px_rgba(59,130,246,0.15)] transition-shadow">

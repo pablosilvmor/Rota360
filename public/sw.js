@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rota360-pwa-v29';
+const CACHE_NAME = 'rota360-pwa-v30';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
@@ -9,25 +9,32 @@ const PRECACHE_ASSETS = [
   '/icon-512.png'
 ];
 
-// Instalação: Precacheia os arquivos básicos
+const isDevHost = () => {
+  const h = self.location.hostname || '';
+  return h === 'localhost' || h === '127.0.0.1' || h.includes('ais-dev-');
+};
+
+// Instalação: Precacheia os arquivos básicos apenas em produção
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(async (cache) => {
-      await Promise.allSettled(
-        PRECACHE_ASSETS.map((url) => cache.add(url).catch((err) => console.log('SW cache skip:', url, err)))
-      );
-    })
-  );
+  if (!isDevHost()) {
+    event.waitUntil(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        await Promise.allSettled(
+          PRECACHE_ASSETS.map((url) => cache.add(url).catch((err) => console.log('SW cache skip:', url, err)))
+        );
+      })
+    );
+  }
   self.skipWaiting();
 });
 
-// Ativação: Remove caches antigos, reivindica clientes e força recarregamento das abas ativas
+// Ativação: Remove caches antigos e reivindica clientes
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
       return Promise.all(
         keys.map((key) => {
-          if (key !== CACHE_NAME) {
+          if (isDevHost() || key !== CACHE_NAME) {
             console.log('SW: Removendo cache antigo:', key);
             return caches.delete(key);
           }
@@ -36,7 +43,6 @@ self.addEventListener('activate', (event) => {
     })
     .then(() => self.clients.claim())
     .then(() => {
-      // Envia uma mensagem para todas as janelas abertas para recarregarem a página imediatamente
       return self.clients.matchAll({ type: 'window' }).then((clients) => {
         clients.forEach((client) => {
           try {
@@ -50,15 +56,29 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Interceptação de requisições com estratégia híbrida
+// Interceptação de requisições com estratégia segura
 self.addEventListener('fetch', (event) => {
-  // Ignorar requisições que não sejam GET
   if (event.request.method !== 'GET') return;
 
+  // Nunca interceptar requisições em ambiente de desenvolvimento Vite
+  if (isDevHost()) return;
+
   const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Nunca interceptar módulos de desenvolvimento, Vite deps ou fontes TS/TSX
+  if (
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.pathname.startsWith('/@') ||
+    url.searchParams.has('v') ||
+    url.searchParams.has('t') ||
+    /\.(tsx?|jsx?)(\?.*)?$/.test(url.pathname) && !url.pathname.startsWith('/assets/')
+  ) {
+    return;
+  }
 
   // 1. Estratégia Network-First para Páginas (HTML), Manifest e API routes
-  // Isso garante que mudanças no código (como remoção de botões) apareçam instantaneamente se o usuário estiver online
   if (
     event.request.mode === 'navigate' || 
     url.pathname === '/' || 
@@ -69,7 +89,6 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          // Se obtivermos uma resposta válida, atualizamos o cache
           if (response && response.status === 200 && response.type === 'basic') {
             const responseCopy = response.clone();
             caches.open(CACHE_NAME).then((cache) => {
@@ -79,10 +98,8 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(() => {
-          // Se falhar (offline), tenta buscar do cache
           return caches.match(event.request).then((cached) => {
             if (cached) return cached;
-            // Se nem no cache estiver, serve o index.html como fallback para navegação
             if (event.request.mode === 'navigate') {
               return caches.match('/index.html') || caches.match('/');
             }
@@ -92,8 +109,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 2. Estratégia Stale-While-Revalidate para outros arquivos (JS, CSS, Imagens)
-  // Serve do cache imediatamente para máxima velocidade, mas busca atualização em segundo plano
+  // 2. Estratégia Stale-While-Revalidate para assets compilados (/assets/, imagens, ícones)
   event.respondWith(
     caches.match(event.request).then((cached) => {
       const fetchPromise = fetch(event.request).then((networkResponse) => {
@@ -104,9 +120,7 @@ self.addEventListener('fetch', (event) => {
           });
         }
         return networkResponse;
-      }).catch(() => {
-        // Ignora erros de rede na atualização em segundo plano
-      });
+      }).catch(() => {});
 
       return cached || fetchPromise;
     })
