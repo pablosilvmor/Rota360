@@ -423,6 +423,7 @@ export function Dashboard() {
           vehicleId: vehicle.id,
           vehiclePlate: vehicle.plate,
           vehicleModel: `${vehicle.brand || ''} ${vehicle.model || ''}`.trim(),
+          vehicleImage: vehicle.imageUrl || '',
           itemName: item.name,
           remainingNumber,
           isTime,
@@ -451,6 +452,7 @@ export function Dashboard() {
             vehicleId: v.id,
             vehiclePlate: v.plate,
             vehicleModel: `${v.brand || ''} ${v.model || ''}`.trim(),
+            vehicleImage: v.imageUrl || '',
             itemName: 'Revisão Programada',
             remainingNumber: remainingKM,
             isTime: false,
@@ -953,16 +955,28 @@ export function Dashboard() {
                   <div
                     key={`${item.vehicleId}-${item.itemName}`}
                     onClick={() => navigate(`/inspections/${item.vehicleId}`)}
-                    className="p-5 bg-surface-container-lowest hover:bg-surface-container-low transition-colors cursor-pointer flex flex-col justify-between gap-3"
+                    className="p-5 bg-surface-container-lowest hover:bg-surface-container-low transition-colors cursor-pointer flex flex-col justify-between gap-3 group"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="text-sm font-bold text-on-surface truncate">
-                          <PrivateValue value={item.vehiclePlate} />
-                        </p>
-                        <p className="text-xs text-on-surface-variant truncate">
-                          {item.vehicleModel || 'Veículo da frota'}
-                        </p>
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-12 h-12 rounded-xl border border-outline-variant bg-white overflow-hidden shrink-0 shadow-sm flex items-center justify-center p-0.5">
+                          <img
+                            src={
+                              item.vehicleImage ||
+                              "https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&q=80&w=800"
+                            }
+                            alt={item.vehicleModel || item.vehiclePlate}
+                            className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
+                          />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-on-surface truncate">
+                            <PrivateValue value={item.vehiclePlate} />
+                          </p>
+                          <p className="text-xs text-on-surface-variant truncate">
+                            {item.vehicleModel || 'Veículo da frota'}
+                          </p>
+                        </div>
                       </div>
                       <span className={`px-2.5 py-1 rounded-lg text-xs font-bold shrink-0 tabular-nums ${urgencyClass}`}>
                         Faltam ~{item.estimatedDays} {item.estimatedDays === 1 ? 'dia' : 'dias'}
