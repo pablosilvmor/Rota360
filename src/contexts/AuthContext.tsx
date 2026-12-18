@@ -113,15 +113,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             }
 
             if (initialRole === 'admin') {
-              initialScreens = ['/', '/fleet', '/maintenance', '/inspections', '/drivers', '/settings', '/admin', '/fuel', '/tracking', '/reports', '/checklist', '/works', '/autoalerta', '/autoalerta-admin'];
+              initialScreens = ['/', '/fleet', '/crlv', '/maintenance', '/inspections', '/drivers', '/settings', '/admin', '/fuel', '/tracking', '/reports', '/checklist', '/works', '/autoalerta', '/autoalerta-admin'];
             } else if (initialRole === 'gestor') {
-              initialScreens = ['/', '/fleet', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/autoalerta', '/autoalerta-admin'];
+              initialScreens = ['/', '/fleet', '/crlv', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/autoalerta', '/autoalerta-admin'];
             } else if (initialRole === 'auditor') {
-              initialScreens = ['/', '/fleet', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/checklist'];
+              initialScreens = ['/', '/fleet', '/crlv', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/checklist'];
             } else if (initialRole === 'operador') {
               initialScreens = ['/', '/inspections', '/checklist', '/autoalerta'];
             } else if (initialRole === 'visitante') {
-              initialScreens = ['/', '/fleet', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/checklist'];
+              initialScreens = ['/', '/fleet', '/crlv', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/checklist'];
             }
 
             const newUserData = {

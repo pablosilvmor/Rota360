@@ -150,6 +150,7 @@ export function Layout({ children }: LayoutProps) {
   const navItems = [
     { name: "Painel", path: "/", icon: "dashboard" },
     { name: "Frota", path: "/fleet", icon: "local_shipping" },
+    { name: "CRLV", path: "/crlv", icon: "description" },
     { name: "Inspeções", path: "/inspections", icon: "fact_check" },
     { name: "Checklist", path: "/checklist", icon: "checklist" },
     { name: "Notas Fiscais", path: "/invoices", icon: "receipt_long" },

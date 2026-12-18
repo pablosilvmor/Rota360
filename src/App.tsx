@@ -11,6 +11,7 @@ import { Preloader } from './components/Preloader';
 import { Login } from './pages/Login';
 import { Dashboard } from './pages/Dashboard';
 import { Fleet } from './pages/Fleet';
+import { Crlv } from './pages/Crlv';
 import { Drivers } from './pages/Drivers';
 import { Maintenance } from './pages/Maintenance';
 import { Admin } from './pages/Admin';
@@ -109,6 +110,7 @@ export default function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/" element={<ProtectedRoute path="/"><Dashboard /></ProtectedRoute>} />
             <Route path="/fleet" element={<ProtectedRoute path="/fleet"><Fleet /></ProtectedRoute>} />
+            <Route path="/crlv" element={<ProtectedRoute path="/crlv"><Crlv /></ProtectedRoute>} />
             <Route path="/drivers" element={<ProtectedRoute path="/drivers"><Drivers /></ProtectedRoute>} />
             <Route path="/maintenance" element={<ProtectedRoute path="/maintenance"><Maintenance /></ProtectedRoute>} />
             <Route path="/inspections" element={<ProtectedRoute path="/inspections"><Inspections /></ProtectedRoute>} />

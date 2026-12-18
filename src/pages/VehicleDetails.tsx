@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { db, OperationType, handleFirestoreError } from '../lib/firebase';
@@ -6,6 +7,9 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { useAuth } from '../contexts/AuthContext';
 import { PrivateValue, usePrivacy } from '../contexts/PrivacyContext';
 import { getDocumentationStatusInfo } from '../lib/documentationStatus';
+import { useCrlvDocuments } from '../hooks/useCrlvDocuments';
+import { CrlvPreviewModal } from '../components/CrlvPreviewModal';
+import { getDriveProxyFileUrl, getDriveViewUrl, normalizePlate } from '../lib/crlvUtils';
 
 interface VehicleDetailsProps {
   vehicle: any;
@@ -23,6 +27,38 @@ export function VehicleDetails({ vehicle, assignedDrivers, allDrivers, works, on
   const { isPrivacyMode } = usePrivacy();
   const [isAssignModalOpen, setIsAssignModalOpen] = useState(false);
   const [assignment, setAssignment] = useState({ driverId: '', workId: '', workName: '' });
+  const { config: crlvConfig, matchVehicle: matchCrlvFile } = useCrlvDocuments();
+  const matchedCrlv = matchCrlvFile(vehicle);
+  const [isCrlvPreviewOpen, setIsCrlvPreviewOpen] = useState(false);
+  const [downloadingCrlv, setDownloadingCrlv] = useState(false);
+
+  const handleDownloadCrlv = async () => {
+    if (!matchedCrlv) return;
+    setDownloadingCrlv(true);
+    const filename = vehicle?.plate
+      ? `CRLV_${String(vehicle.plate).replace(/[^A-Za-z0-9-]/g, '')}.pdf`
+      : matchedCrlv.name;
+    try {
+      const res = await fetch(getDriveProxyFileUrl(matchedCrlv.id, { download: true, filename }));
+      if (!res.ok) {
+        window.open(getDriveViewUrl(matchedCrlv.id), '_blank', 'noopener,noreferrer');
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      window.open(getDriveViewUrl(matchedCrlv.id), '_blank', 'noopener,noreferrer');
+    } finally {
+      setDownloadingCrlv(false);
+    }
+  };
 
   const containerVariants = {
     hidden: { opacity: 0, x: 20 },
@@ -86,6 +122,12 @@ export function VehicleDetails({ vehicle, assignedDrivers, allDrivers, works, on
       animate="visible"
       variants={containerVariants}
     >
+      <CrlvPreviewModal
+        isOpen={isCrlvPreviewOpen}
+        onClose={() => setIsCrlvPreviewOpen(false)}
+        file={matchedCrlv}
+        vehicle={vehicle}
+      />
       <AnimatePresence>
         {isAssignModalOpen && (
           <motion.div 
@@ -266,7 +308,7 @@ export function VehicleDetails({ vehicle, assignedDrivers, allDrivers, works, on
                     </span>
                   </div>
                 </div>
-                <div>
+                <div className="flex-1 min-w-0">
                   <h3 className="text-[10px] font-bold text-on-surface-variant uppercase tracking-widest mb-1">Status Documentação</h3>
                   <p className="text-[20px] font-bold mb-1 text-on-surface">{docInfo.yearLabel}</p>
                   <p className={`text-sm font-medium ${
@@ -284,10 +326,46 @@ export function VehicleDetails({ vehicle, assignedDrivers, allDrivers, works, on
                     </p>
                   )}
                   {isExpired && (
-                    <button className="mt-4 text-primary dark:text-blue-400 font-bold text-sm flex items-center gap-2 hover:translate-x-1 transition-transform">
+                    <button className="mt-3 text-primary dark:text-blue-400 font-bold text-sm flex items-center gap-2 hover:translate-x-1 transition-transform">
                       Emitir Guia <span className="material-symbols-outlined text-[18px]">arrow_forward</span>
                     </button>
                   )}
+
+                  <div className="mt-4 pt-3 border-t border-outline-variant/40 flex flex-wrap items-center gap-2">
+                    {matchedCrlv ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setIsCrlvPreviewOpen(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-primary text-on-primary text-xs font-bold hover:opacity-90 transition-opacity shadow-sm"
+                        >
+                          <span className="material-symbols-outlined text-[16px]">picture_as_pdf</span>
+                          Ver CRLV Vigente
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDownloadCrlv}
+                          disabled={downloadingCrlv}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-outline-variant bg-surface-container-lowest dark:bg-surface text-on-surface text-xs font-semibold hover:bg-surface-container transition-colors disabled:opacity-50"
+                        >
+                          <span className={`material-symbols-outlined text-[16px] ${downloadingCrlv ? 'animate-spin' : ''}`}>
+                            {downloadingCrlv ? 'progress_activity' : 'download'}
+                          </span>
+                          {downloadingCrlv ? 'Baixando...' : 'Baixar PDF'}
+                        </button>
+                      </>
+                    ) : (
+                      <Link
+                        to={crlvConfig?.folderUrl ? `/crlv?search=${encodeURIComponent(vehicle.plate || '')}` : '/crlv'}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary hover:underline"
+                      >
+                        <span className="material-symbols-outlined text-[16px]">folder_open</span>
+                        {crlvConfig?.folderUrl
+                          ? `CRLV (${normalizePlate(vehicle.plate)}.pdf) não localizado na pasta`
+                          : 'Conectar pasta de CRLVs no menu CRLV'}
+                      </Link>
+                    )}
+                  </div>
                 </div>
               </div>
             );

@@ -352,15 +352,15 @@ export function Admin() {
     try {
       let screens = user.allowedScreens || ['/'];
       if (newRole === 'admin') {
-        screens = ['/', '/fleet', '/maintenance', '/inspections', '/drivers', '/settings', '/admin', '/fuel', '/tracking', '/reports', '/checklist', '/works', '/autoalerta', '/autoalerta-admin'];
+        screens = ['/', '/fleet', '/crlv', '/maintenance', '/inspections', '/drivers', '/settings', '/admin', '/fuel', '/tracking', '/reports', '/checklist', '/works', '/autoalerta', '/autoalerta-admin'];
       } else if (newRole === 'gestor') {
-        screens = ['/', '/fleet', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/autoalerta', '/autoalerta-admin'];
+        screens = ['/', '/fleet', '/crlv', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/autoalerta', '/autoalerta-admin'];
       } else if (newRole === 'auditor') {
-        screens = ['/', '/fleet', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/checklist'];
+        screens = ['/', '/fleet', '/crlv', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/checklist'];
       } else if (newRole === 'operador') {
         screens = ['/', '/inspections', '/checklist', '/autoalerta'];
       } else if (newRole === 'visitante') {
-        screens = ['/', '/fleet', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/checklist'];
+        screens = ['/', '/fleet', '/crlv', '/maintenance', '/inspections', '/drivers', '/reports', '/fuel', '/tracking', '/works', '/checklist'];
       }
       
       const userRef = doc(db, 'users', user.uid);
@@ -545,6 +545,7 @@ export function Admin() {
   const availableScreens = [
     { path: '/', label: 'Dashboard' },
     { path: '/fleet', label: 'Frota' },
+    { path: '/crlv', label: 'CRLV (Documentos)' },
     { path: '/inspections', label: 'Inspeções' },
     { path: '/maintenance', label: 'Manutenção' },
     { path: '/drivers', label: 'Motoristas' },

@@ -4,6 +4,7 @@ import { db } from '../lib/firebase';
 import { useData } from '../contexts/DataContext';
 import { useAuth } from '../contexts/AuthContext';
 import { PrivateValue } from '../contexts/PrivacyContext';
+import { useCrlvDocuments } from '../hooks/useCrlvDocuments';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -13,6 +14,7 @@ interface GlobalSearchModalProps {
 
 type SearchCategory =
   | 'vehicle'
+  | 'crlv'
   | 'inspection'
   | 'fuel'
   | 'maintenance'
@@ -47,6 +49,7 @@ interface SearchResultItem {
 const SCREEN_SHORTCUTS = [
   { name: 'Painel (Dashboard)', path: '/', icon: 'dashboard', keywords: 'inicio home resumo alertas preditivo' },
   { name: 'Frota (Veículos)', path: '/fleet', icon: 'local_shipping', keywords: 'veiculos caminhoes carros placas documentacao exercicio' },
+  { name: 'CRLV (Documentos)', path: '/crlv', icon: 'description', keywords: 'crlv licenciamento pdf drive documento exercicio placa' },
   { name: 'Inspeções', path: '/inspections', icon: 'fact_check', keywords: 'checklist preventiva itens revisao' },
   { name: 'Checklist Diário', path: '/checklist', icon: 'checklist', keywords: 'checklist diario motorista inspecao' },
   { name: 'Notas Fiscais', path: '/invoices', icon: 'receipt_long', keywords: 'nf nfe danfe xml faturamento' },
@@ -63,6 +66,7 @@ const SCREEN_SHORTCUTS = [
 
 const CATEGORY_LABELS: Record<SearchCategory, string> = {
   vehicle: 'Frota (Veículos)',
+  crlv: 'CRLV Digital',
   inspection: 'Inspeções',
   fuel: 'Combustível',
   maintenance: 'Manutenção (OS)',
@@ -77,6 +81,7 @@ const CATEGORY_LABELS: Record<SearchCategory, string> = {
 
 const CATEGORY_SHORT_LABELS: Record<SearchCategory, string> = {
   vehicle: 'Frota',
+  crlv: 'CRLV',
   inspection: 'Inspeções',
   fuel: 'Combustível',
   maintenance: 'Manutenção',
@@ -97,6 +102,7 @@ const normalizePlate = (val: unknown) =>
 export function GlobalSearchModal({ isOpen, onClose, onNavigate }: GlobalSearchModalProps) {
   const { vehicles, invoices, drivers, fuelRecords } = useData();
   const { userData } = useAuth();
+  const { files: crlvFiles, matchVehicle: matchCrlvVehicle } = useCrlvDocuments();
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<'all' | SearchCategory>('all');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -256,9 +262,14 @@ export function GlobalSearchModal({ isOpen, onClose, onNavigate }: GlobalSearchM
           ? autoAlertas.filter(a => normalizePlate(a.plate) === plateNorm || a.vehicleId === v.id).length
           : 0;
 
+        const matchedCrlv = matchCrlvVehicle(v);
+
         const actions: ScreenBadgeAction[] = [
           { label: 'Frota', path: `/fleet?vehicleId=${encodeURIComponent(v.id)}`, icon: 'local_shipping' },
         ];
+        if (hasAccess('/crlv')) {
+          actions.push({ label: matchedCrlv ? 'CRLV PDF' : 'CRLV', path: `/crlv?search=${encodeURIComponent(plateRaw)}`, icon: 'description' });
+        }
         if (hasAccess('/inspections')) {
           actions.push({ label: 'Inspeções', path: `/inspections/${v.id}`, icon: 'fact_check' });
         }
@@ -293,6 +304,43 @@ export function GlobalSearchModal({ isOpen, onClose, onNavigate }: GlobalSearchM
           isSensitive: true,
         });
       });
+    }
+
+    // 1.5 CRLV Digital
+    if (hasAccess('/crlv')) {
+      const addedFileIds = new Set<string>();
+      matchedVehicles.forEach(v => {
+        const crlvFile = matchCrlvVehicle(v);
+        if (crlvFile && !addedFileIds.has(crlvFile.id)) {
+          addedFileIds.add(crlvFile.id);
+          list.push({
+            id: `crlv-veh-${v.id}`,
+            category: 'crlv',
+            title: `CRLV · ${v.plate || 'Sem Placa'}`,
+            subtitle: crlvFile.name,
+            secondaryValue: `${v.brand || ''} ${v.model || ''}`.trim() || undefined,
+            icon: 'description',
+            path: `/crlv?search=${encodeURIComponent(v.plate || crlvFile.name)}`,
+            screenLabel: 'CRLV',
+            isSensitive: true,
+          });
+        }
+      });
+
+      crlvFiles
+        .filter(f => !addedFileIds.has(f.id) && matchesText(f.name))
+        .slice(0, 4)
+        .forEach(f => {
+          list.push({
+            id: `crlv-file-${f.id}`,
+            category: 'crlv',
+            title: f.name,
+            subtitle: 'Documento CRLV na pasta do Google Drive',
+            icon: 'description',
+            path: `/crlv?search=${encodeURIComponent(f.name)}`,
+            screenLabel: 'CRLV',
+          });
+        });
     }
 
     // 2. Inspeções (Veículos e Planos de Inspeção)
@@ -505,7 +553,7 @@ export function GlobalSearchModal({ isOpen, onClose, onNavigate }: GlobalSearchM
     });
 
     return list;
-  }, [query, vehicles, invoices, drivers, fuelRecords, maintenanceOrders, autoAlertas, checklists, works, isAdmin, allowedScreens]);
+  }, [query, vehicles, invoices, drivers, fuelRecords, maintenanceOrders, autoAlertas, checklists, works, crlvFiles, matchCrlvVehicle, isAdmin, allowedScreens]);
 
   const categoryCounts = useMemo(() => {
     const counts: Partial<Record<SearchCategory, number>> = {};
@@ -647,7 +695,7 @@ export function GlobalSearchModal({ isOpen, onClose, onNavigate }: GlobalSearchM
               <span className="material-symbols-outlined text-[40px] text-on-surface-variant/40 mb-2 block">search_off</span>
               <p className="text-sm font-semibold text-on-surface">Nenhum registro encontrado para "{query}"</p>
               <p className="text-xs text-on-surface-variant mt-1">
-                A busca varre Frota, Inspeções, Combustível, Manutenção, Notas Fiscais, Motoristas, AutoAlerta, Checklist, Rastreamento e Obras.
+                A busca varre Frota, CRLV, Inspeções, Combustível, Manutenção, Notas Fiscais, Motoristas, AutoAlerta, Checklist, Rastreamento e Obras.
               </p>
             </div>
           ) : (
