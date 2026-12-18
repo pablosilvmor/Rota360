@@ -717,7 +717,7 @@ export function Layout({ children }: LayoutProps) {
         </header>
 
         {/* Content Canvas */}
-        <div className="flex-1 p-4 md:p-8 overflow-x-hidden">
+        <div className="flex-1 p-4 md:p-8 overflow-x-clip">
           {quotaExceeded && (
             <div className="mb-6 p-5 bg-red-50 border-2 border-red-200 dark:bg-red-950/20 dark:border-red-900/50 rounded-xl text-red-800 dark:text-red-200 flex flex-col sm:flex-row gap-4 items-start shadow-sm animate-in fade-in duration-300">
               <span className="material-symbols-outlined text-[32px] text-red-600 dark:text-red-400 shrink-0 select-none">warning</span>

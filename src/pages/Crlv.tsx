@@ -91,12 +91,23 @@ export function Crlv() {
   const [downloadingSingleId, setDownloadingSingleId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
+  const [isHeaderScrolled, setIsHeaderScrolled] = useState(false);
+
   const urlSearch = searchParams.get('search');
   useEffect(() => {
     if (urlSearch !== null) {
       setSearchTerm(urlSearch);
     }
   }, [urlSearch]);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setIsHeaderScrolled(window.scrollY > 40);
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
 
   useEffect(() => {
     if (isConfigOpen) {
@@ -526,30 +537,50 @@ export function Crlv() {
         </div>
       )}
 
-      {/* Header */}
+      {/* Smart Sticky Header */}
       <motion.div
-        className="flex flex-col lg:flex-row lg:items-end justify-between mb-8 gap-4"
+        className={`sticky top-14 lg:top-0 z-30 transition-all duration-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+          isHeaderScrolled
+            ? '-mx-4 md:-mx-8 px-4 md:px-8 py-3 mb-6 bg-surface/90 backdrop-blur-xl border-b border-outline-variant/60 shadow-sm'
+            : 'mb-8 lg:items-end gap-4'
+        }`}
         variants={itemVariants}
       >
-        <div>
-          <h2 className="text-[32px] font-semibold text-primary mb-2">
-            Central de CRLV Digital
-          </h2>
-          <p className="text-base text-on-surface-variant">
-            Consulta, visualização e download dos licenciamentos diretamente da pasta centralizada no Google Drive.
-          </p>
-          {config?.lastSyncAt && (
-            <p className="text-xs text-on-surface-variant/80 mt-1.5 flex items-center gap-1.5">
-              <span className="material-symbols-outlined text-[15px] text-primary">cloud_done</span>
-              <span>
-                Última sincronização em {new Date(config.lastSyncAt).toLocaleString('pt-BR')} ·{' '}
-                <strong>{files.length}</strong> arquivo(s) na pasta
+        <div className="min-w-0">
+          <div className="flex items-center gap-3 flex-wrap">
+            <h2
+              className={`font-semibold text-primary transition-all duration-200 ${
+                isHeaderScrolled ? 'text-xl sm:text-2xl mb-0' : 'text-[32px] mb-2'
+              }`}
+            >
+              Central de CRLV Digital
+            </h2>
+            {isHeaderScrolled && config?.lastSyncAt && (
+              <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-primary/10 text-primary text-[11px] font-semibold">
+                <span className="material-symbols-outlined text-[13px]">cloud_done</span>
+                {files.length} arquivo(s)
               </span>
-            </p>
+            )}
+          </div>
+          {!isHeaderScrolled && (
+            <>
+              <p className="text-base text-on-surface-variant">
+                Consulta, visualização e download dos licenciamentos diretamente da pasta centralizada no Google Drive.
+              </p>
+              {config?.lastSyncAt && (
+                <p className="text-xs text-on-surface-variant/80 mt-1.5 flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-[15px] text-primary">cloud_done</span>
+                  <span>
+                    Última sincronização em {new Date(config.lastSyncAt).toLocaleString('pt-BR')} ·{' '}
+                    <strong>{files.length}</strong> arquivo(s) na pasta
+                  </span>
+                </p>
+              )}
+            </>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {(config?.folderUrl || config?.folderId) && (
             <a
               href={
@@ -558,7 +589,9 @@ export function Crlv() {
               }
               target="_blank"
               rel="noopener noreferrer"
-              className="px-4 py-2.5 rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface text-sm font-semibold hover:bg-surface-container transition-colors flex items-center gap-2 shadow-sm"
+              className={`rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface font-semibold hover:bg-surface-container transition-all flex items-center gap-2 shadow-sm ${
+                isHeaderScrolled ? 'px-3 py-2 text-xs' : 'px-4 py-2.5 text-sm'
+              }`}
               title="Abrir a pasta no Google Drive em uma nova aba"
             >
               <GoogleDriveIcon className="w-[18px] h-[18px] shrink-0" />
@@ -571,7 +604,9 @@ export function Crlv() {
             <button
               type="button"
               onClick={() => setIsConfigOpen(true)}
-              className="px-4 py-2.5 rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface text-sm font-semibold hover:bg-surface-container transition-colors flex items-center gap-2 shadow-sm"
+              className={`rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface font-semibold hover:bg-surface-container transition-all flex items-center gap-2 shadow-sm ${
+                isHeaderScrolled ? 'px-3 py-2 text-xs' : 'px-4 py-2.5 text-sm'
+              }`}
             >
               <GoogleDriveIcon className="w-[18px] h-[18px] shrink-0" />
               Editar Pasta do Drive
@@ -583,7 +618,9 @@ export function Crlv() {
               type="button"
               onClick={handleSyncNow}
               disabled={syncing}
-              className="px-4 py-2.5 rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface text-sm font-semibold hover:bg-surface-container transition-colors flex items-center gap-2 shadow-sm disabled:opacity-50"
+              className={`rounded-xl border border-outline-variant bg-surface-container-lowest text-on-surface font-semibold hover:bg-surface-container transition-all flex items-center gap-2 shadow-sm disabled:opacity-50 ${
+                isHeaderScrolled ? 'px-3 py-2 text-xs' : 'px-4 py-2.5 text-sm'
+              }`}
             >
               <span className={`material-symbols-outlined text-[19px] text-primary ${syncing ? 'animate-spin' : ''}`}>
                 sync
@@ -596,7 +633,9 @@ export function Crlv() {
             type="button"
             onClick={handleBatchZipDownload}
             disabled={batchDownloadState.active || downloadableTargets.length === 0}
-            className="px-5 py-2.5 rounded-xl bg-primary text-on-primary text-sm font-bold hover:opacity-90 transition-opacity flex items-center gap-2 shadow-lg disabled:opacity-45 disabled:cursor-not-allowed"
+            className={`rounded-xl bg-primary text-on-primary font-bold hover:opacity-90 transition-all flex items-center gap-2 shadow-lg disabled:opacity-45 disabled:cursor-not-allowed ${
+              isHeaderScrolled ? 'px-4 py-2 text-xs' : 'px-5 py-2.5 text-sm'
+            }`}
           >
             <span className={`material-symbols-outlined text-[19px] ${batchDownloadState.active ? 'animate-spin' : ''}`}>
               {batchDownloadState.active ? 'progress_activity' : 'folder_zip'}
@@ -677,13 +716,30 @@ export function Crlv() {
             setActiveView('vehicles');
             setMatchFilter('all');
           }}
-          className="text-left bg-surface-container-lowest border border-outline-variant rounded-2xl p-5 shadow-sm hover:-translate-y-0.5 transition-transform"
+          className="text-left bg-surface-container-lowest border border-outline-variant rounded-2xl p-5 shadow-sm hover:-translate-y-0.5 transition-transform flex flex-col justify-between"
         >
-          <p className="text-xs font-bold uppercase tracking-wider text-on-surface-variant mb-1">
-            Total da Frota
-          </p>
-          <p className="text-3xl font-bold text-primary tabular-nums">{stats.total}</p>
-          <p className="text-xs text-on-surface-variant mt-1">Cobertura digital: {stats.coveragePct}%</p>
+          <div>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <p className="text-xs font-bold uppercase tracking-wider text-on-surface-variant">
+                Total da Frota
+              </p>
+              <span className="text-[11px] font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full tabular-nums">
+                {stats.coveragePct}%
+              </span>
+            </div>
+            <p className="text-3xl font-bold text-primary tabular-nums">{stats.total}</p>
+          </div>
+          <div className="mt-3 space-y-1.5">
+            <div className="h-2 w-full bg-surface-container-highest rounded-full overflow-hidden">
+              <div
+                className="h-full bg-primary rounded-full transition-all duration-700"
+                style={{ width: `${Math.min(100, Math.max(0, stats.coveragePct))}%` }}
+              />
+            </div>
+            <p className="text-xs text-on-surface-variant tabular-nums">
+              Cobertura digital: {stats.coveragePct}% ({stats.matched} de {stats.total})
+            </p>
+          </div>
         </button>
 
         <button
@@ -878,10 +934,10 @@ export function Crlv() {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[calc(100vh-220px)]">
               <table className="w-full text-left border-collapse min-w-[880px]">
-                <thead>
-                  <tr className="bg-surface-container-low border-b border-outline-variant text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
+                <thead className="sticky top-0 z-20 bg-surface-container-low/95 backdrop-blur-md shadow-[0_1px_0_0_rgba(0,0,0,0.06)]">
+                  <tr className="border-b border-outline-variant text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
                     <th className="py-3.5 px-4 w-10">
                       <input
                         type="checkbox"
