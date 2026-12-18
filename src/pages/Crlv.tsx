@@ -101,13 +101,26 @@ export function Crlv() {
   }, [urlSearch]);
 
   useEffect(() => {
-    const onScroll = () => {
-      setIsHeaderScrolled(window.scrollY > 40);
+    const onWindowScroll = () => {
+      if (window.innerWidth < 1024) {
+        setIsHeaderScrolled(window.scrollY > 40);
+      }
     };
-    onScroll();
-    window.addEventListener('scroll', onScroll, { passive: true });
-    return () => window.removeEventListener('scroll', onScroll);
+    onWindowScroll();
+    window.addEventListener('scroll', onWindowScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onWindowScroll);
   }, []);
+
+  const handleListScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    if (window.innerWidth < 1024) return;
+    const el = e.currentTarget;
+    const scrollable = el.scrollHeight - el.clientHeight;
+    if (el.scrollTop > 48 && scrollable > 160) {
+      setIsHeaderScrolled(true);
+    } else if (el.scrollTop <= 8) {
+      setIsHeaderScrolled(false);
+    }
+  };
 
   useEffect(() => {
     if (isConfigOpen) {
@@ -364,7 +377,7 @@ export function Crlv() {
 
   return (
     <motion.div
-      className="max-w-[1440px] mx-auto pb-12"
+      className="max-w-[1440px] mx-auto pb-12 lg:pb-0 lg:h-[calc(100vh-4rem)] lg:flex lg:flex-col"
       initial="hidden"
       animate="visible"
       variants={containerVariants}
@@ -537,12 +550,12 @@ export function Crlv() {
         </div>
       )}
 
-      {/* Smart Sticky Header */}
+      {/* Smart Header */}
       <motion.div
-        className={`sticky top-14 lg:top-0 z-30 transition-all duration-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+        className={`shrink-0 sticky top-14 lg:static z-30 transition-all duration-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
           isHeaderScrolled
-            ? '-mx-4 md:-mx-8 px-4 md:px-8 py-3 mb-6 bg-surface/90 backdrop-blur-xl border-b border-outline-variant/60 shadow-sm'
-            : 'mb-8 lg:items-end gap-4'
+            ? '-mx-4 md:-mx-8 px-4 md:px-8 lg:mx-0 lg:px-0 py-3 lg:py-2 mb-4 bg-surface/95 lg:bg-transparent backdrop-blur-xl lg:backdrop-blur-none border-b border-outline-variant/60 shadow-sm lg:shadow-none'
+            : 'mb-5 lg:items-end gap-4'
         }`}
         variants={itemVariants}
       >
@@ -709,7 +722,7 @@ export function Crlv() {
       )}
 
       {/* KPI Cards */}
-      <motion.div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mb-8" variants={itemVariants}>
+      <motion.div className="shrink-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4" variants={itemVariants}>
         <button
           type="button"
           onClick={() => {
@@ -790,7 +803,7 @@ export function Crlv() {
 
       {/* Filters & View Switcher */}
       <motion.div
-        className="bg-surface-container-lowest border border-outline-variant rounded-2xl p-4 sm:p-5 mb-6 shadow-sm flex flex-wrap items-center gap-3"
+        className="shrink-0 bg-surface-container-lowest border border-outline-variant rounded-2xl p-3.5 sm:p-4 mb-4 shadow-sm flex flex-wrap items-center gap-3"
         variants={itemVariants}
       >
         <div className="relative flex-1 min-w-[230px]">
@@ -873,8 +886,8 @@ export function Crlv() {
           </span>
         </div>
       ) : activeView === 'unmatched' ? (
-        <div className="bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-sm overflow-hidden">
-          <div className="px-6 py-4 border-b border-outline-variant bg-surface-container-low flex items-center justify-between">
+        <div className="lg:flex-1 lg:min-h-0 flex flex-col bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-sm overflow-hidden">
+          <div className="shrink-0 px-6 py-4 border-b border-outline-variant bg-surface-container-low flex items-center justify-between">
             <div>
               <h3 className="text-sm font-bold text-on-surface">
                 Arquivos no Drive sem correspondência automática com placa
@@ -884,7 +897,7 @@ export function Crlv() {
               </p>
             </div>
           </div>
-          <div className="divide-y divide-outline-variant/40">
+          <div onScroll={handleListScroll} className="lg:flex-1 overflow-y-auto divide-y divide-outline-variant/40">
             {unmatchedFiles.map((file) => (
               <div
                 key={file.id}
@@ -922,7 +935,7 @@ export function Crlv() {
           </div>
         </div>
       ) : (
-        <div className="bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-sm overflow-hidden">
+        <div className="lg:flex-1 lg:min-h-[300px] flex flex-col bg-surface-container-lowest border border-outline-variant rounded-2xl shadow-sm overflow-hidden">
           {filteredRows.length === 0 ? (
             <div className="py-16 text-center px-6">
               <span className="material-symbols-outlined text-5xl text-on-surface-variant/40 mb-2 block">
@@ -934,7 +947,7 @@ export function Crlv() {
               </p>
             </div>
           ) : (
-            <div className="overflow-auto max-h-[calc(100vh-220px)]">
+            <div onScroll={handleListScroll} className="overflow-x-auto lg:flex-1 lg:overflow-y-auto">
               <table className="w-full text-left border-collapse min-w-[880px]">
                 <thead className="sticky top-0 z-20 bg-surface-container-low/95 backdrop-blur-md shadow-[0_1px_0_0_rgba(0,0,0,0.06)]">
                   <tr className="border-b border-outline-variant text-[11px] font-bold uppercase tracking-wider text-on-surface-variant">
